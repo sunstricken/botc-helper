@@ -51,6 +51,10 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
     done_steps = {
         s["step_id"]: s for s in room.night_queue if s.get("done")
     }
+    existing_imp_step_id = next(
+        (s["step_id"] for s in room.night_queue if s.get("role_id") == "imp"),
+        None,
+    )
     ctx = NightContext(room=room, script=script, rng=random.Random(room.seed))
     order = script.first_night_order if ctx.is_first_night else script.other_night_order
 
@@ -119,6 +123,8 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
                 continue
 
             step_id = f"{key}:{seat.seat_num}"
+            if key == "imp" and existing_imp_step_id and step_id != existing_imp_step_id:
+                continue
             if step_id in done_steps:
                 queue.append(done_steps[step_id])
                 continue

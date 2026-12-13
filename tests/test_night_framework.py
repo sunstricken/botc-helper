@@ -138,7 +138,7 @@ def test_every_player_gets_choose_and_info_every_night(client: TestClient):
     # Waking seats (poisoner=4, washerwoman=1) get pushed by ST
     _st_act(client, code, st_token, "push_choose", {"step_id": "poisoner:4"})
     pv4 = _player_state(client, code, players[3]["player_token"])
-    assert pv4["me"]["current_choose"] is not None
+    assert pv4["me"]["current_choose"]["is_dummy"] is False
     client.post(
         f"/api/v1/rooms/{code}/actions",
         headers={"X-Player-Token": players[3]["player_token"]},

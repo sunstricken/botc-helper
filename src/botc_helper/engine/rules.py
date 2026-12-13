@@ -140,6 +140,19 @@ def list_single_round_reminders(room: Room) -> list[dict]:
     return items
 
 
+def scarlet_woman_successor(
+    room: Room, script: ScriptDefinition, alive_before: int
+) -> Seat | None:
+    """Return eligible Scarlet Woman seat to become Demon if alive_before >= 5."""
+    if alive_before < 5:
+        return None
+    ctx = NightContext(room=room, script=script)
+    for seat in room.seats:
+        if seat.alive and seat.role_id == "scarlet_woman" and not ctx.is_impaired(seat):
+            return seat
+    return None
+
+
 def check_win_suggestion(room: Room, script: ScriptDefinition) -> dict | None:
     """Evaluate board state and return an endgame suggestion if a win condition is met."""
     alive_seats = [s for s in room.seats if s.alive]
