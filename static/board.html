@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>公共大屏 - 血染钟楼</title>
+  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
+</head>
+<body>
+  <div class="container">
+    <div class="card space-between">
+      <div>
+        <h2 style="margin:0;">房间 <span id="b-code">__ROOM_CODE__</span> · 公共大屏</h2>
+        <div class="muted" id="b-script">加载中...</div>
+      </div>
+      <div class="row">
+        <span class="badge warn" id="b-phase">--</span>
+        <span class="badge" id="b-ws">连接中</span>
+      </div>
+    </div>
+
+    <div id="b-status-banner" class="card hidden"></div>
+    <div id="b-seats" class="seat-grid"></div>
+    <div id="b-reveal" class="card hidden" style="margin-top:12px;"></div>
+  </div>
+  <script type="module" src="__BASE__/static/js/board.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+[project]
+name = "botc-helper"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "StrickenSun", email = "2086347760@qq.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.0",
+    "pydantic>=2",
+    "pydantic-settings>=2.16.4",
+    "qrcode[pil]>=8.2",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+botc-helper = "botc_helper.main:cli"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
+
+[build-system]
+requires = ["uv_build>=0.12.7,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]

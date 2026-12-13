@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>血染钟楼面杀辅助器</title>
+  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
+</head>
+<body>
+  <div class="container-narrow">
+    <div class="card">
+      <h2 style="margin:0 0 4px;">血染钟楼 · 面杀辅助器</h2>
+      <div class="muted">手机端优先 · 降低场外 · 局域网/公网双适配</div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">创建新房间（说书人）</h3>
+      <form id="create-form">
+        <div class="field">
+          <label for="script-select">选择剧本</label>
+          <select id="script-select"></select>
+        </div>
+        <div class="field">
+          <label for="vote-mode">投票方式</label>
+          <select id="vote-mode">
+            <option value="offline">线下举手投票（说书人记录）</option>
+            <option value="phone">手机在线投票（玩家端表决）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="st-password">说书人恢复口令（可选，用于换设备恢复控制）</label>
+          <input id="st-password" type="password" placeholder="留空则仅凭设备密钥访问" />
+        </div>
+        <div class="field row" style="align-items:center;">
+          <input id="reveal-on-end" type="checkbox" checked style="width:auto;" />
+          <label for="reveal-on-end" style="margin:0;">游戏结束后向全员公开魔典与复盘日志</label>
+        </div>
+        <button type="submit" class="primary" style="width:100%;">创建房间并进入魔典</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">加入房间（玩家）</h3>
+      <form id="join-form">
+        <div class="field">
+          <label for="join-code">房间码（6位）</label>
+          <input id="join-code" type="text" maxlength="8" placeholder="例如 AB3XYZ" style="text-transform:uppercase;" required />
+        </div>
+        <button type="submit" style="width:100%;">进入玩家入座页面</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">恢复说书人控制</h3>
+      <form id="recover-form">
+        <div class="field">
+          <label for="recover-code">房间码</label>
+          <input id="recover-code" type="text" maxlength="8" placeholder="输入房间码" style="text-transform:uppercase;" required />
+        </div>
+        <div class="field">
+          <label for="recover-password">说书人口令（若本机已有密钥可留空直接进入）</label>
+          <input id="recover-password" type="password" placeholder="建房时设置的口令" />
+        </div>
+        <button type="submit" class="secondary" style="width:100%;">恢复说书人端</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">公共大屏 / 观战入口</h3>
+      <form id="board-form" class="row">
+        <input id="board-code" type="text" maxlength="8" placeholder="输入房间码" style="text-transform:uppercase; flex:1;" required />
+        <button type="submit" class="secondary">打开大屏</button>
+      </form>
+    </div>
+  </div>
+  <script type="module" src="__BASE__/static/js/portal.js"></script>
+</body>
+</html>

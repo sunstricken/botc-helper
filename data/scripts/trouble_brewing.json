@@ -1,0 +1,277 @@
+{
+  "id": "trouble_brewing",
+  "name": "暗流涌动",
+  "first_night_order": [
+    "__minion_info__",
+    "__demon_info__",
+    "poisoner",
+    "washerwoman",
+    "librarian",
+    "investigator",
+    "chef",
+    "empath",
+    "fortune_teller",
+    "butler",
+    "spy"
+  ],
+  "other_night_order": [
+    "poisoner",
+    "monk",
+    "scarlet_woman",
+    "imp",
+    "ravenkeeper",
+    "empath",
+    "fortune_teller",
+    "undertaker",
+    "butler",
+    "spy"
+  ],
+  "roles": [
+    {
+      "id": "washerwoman",
+      "name": "洗衣妇",
+      "team": "townsfolk",
+      "ability": "在你的首个夜晚，你会得知两名玩家和一个镇民角色：这两名玩家之一是该角色。",
+      "first_night": true,
+      "other_night": false,
+      "first_night_reminder": "向洗衣妇展示两名玩家和一名在场镇民角色，其中一人为该角色。",
+      "other_night_reminder": "",
+      "reminders": ["正确", "错误"]
+    },
+    {
+      "id": "librarian",
+      "name": "图书管理员",
+      "team": "townsfolk",
+      "ability": "在你的首个夜晚，你会得知两名玩家和一个外来者角色：这两名玩家之一是该角色（或者你会得知没有外来者在场）。",
+      "first_night": true,
+      "other_night": false,
+      "first_night_reminder": "向图书管理员展示两名玩家和一名在场外来者角色，或告知场上没有外来者。",
+      "other_night_reminder": "",
+      "reminders": ["正确", "错误"]
+    },
+    {
+      "id": "investigator",
+      "name": "调查员",
+      "team": "townsfolk",
+      "ability": "在你的首个夜晚，你会得知两名玩家和一个爪牙角色：这两名玩家之一是该角色。",
+      "first_night": true,
+      "other_night": false,
+      "first_night_reminder": "向调查员展示两名玩家和一名在场爪牙角色，其中一人为该角色。",
+      "other_night_reminder": "",
+      "reminders": ["正确", "错误"]
+    },
+    {
+      "id": "chef",
+      "name": "厨师",
+      "team": "townsfolk",
+      "ability": "在你的首个夜晚，你会得知场上邻座的邪恶玩家有多少对。",
+      "first_night": true,
+      "other_night": false,
+      "first_night_reminder": "告知厨师场上相邻的邪恶玩家共有多少对。",
+      "other_night_reminder": "",
+      "reminders": []
+    },
+    {
+      "id": "empath",
+      "name": "共情者",
+      "team": "townsfolk",
+      "ability": "每个夜晚，你会得知与你邻近的存活玩家中邪恶玩家的数量。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_reminder": "告知共情者与其相邻的存活玩家中有几名邪恶玩家（0、1 或 2）。",
+      "other_night_reminder": "告知共情者与其相邻的存活玩家中有几名邪恶玩家（0、1 或 2）。",
+      "reminders": []
+    },
+    {
+      "id": "fortune_teller",
+      "name": "占卜师",
+      "team": "townsfolk",
+      "ability": "每个夜晚，你要选择两名玩家：你会得知他们之中是否有恶魔。会有一名善良玩家始终被你的能力当作恶魔。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_reminder": "占卜师选择两名玩家，告知其中是否有恶魔（或红鲱鱼）。",
+      "other_night_reminder": "占卜师选择两名玩家，告知其中是否有恶魔（或红鲱鱼）。",
+      "reminders": ["红鲱鱼"]
+    },
+    {
+      "id": "undertaker",
+      "name": "送葬者",
+      "team": "townsfolk",
+      "ability": "每个夜晚*，你会得知今天白天死于处决的玩家的角色。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_reminder": "",
+      "other_night_reminder": "如果今天白天有玩家死于处决，告知送葬者该玩家的角色。",
+      "reminders": ["今日处决"]
+    },
+    {
+      "id": "monk",
+      "name": "僧侣",
+      "team": "townsfolk",
+      "ability": "每个夜晚*，你要选择除你以外的一名玩家：当晚恶魔的负面能力对他无效。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_reminder": "",
+      "other_night_reminder": "僧侣选择除自己外的一名玩家，为其放置「被保护」标记。",
+      "reminders": ["被保护"]
+    },
+    {
+      "id": "ravenkeeper",
+      "name": "守鸦人",
+      "team": "townsfolk",
+      "ability": "如果你在夜晚死亡，你会被唤醒，然后你要选择一名玩家：你会得知他的角色。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_reminder": "",
+      "other_night_reminder": "如果守鸦人在今晚死亡，唤醒他选择一名玩家并告知该玩家的角色。",
+      "reminders": []
+    },
+    {
+      "id": "virgin",
+      "name": "贞洁者",
+      "team": "townsfolk",
+      "ability": "当你首次被提名时，如果提名你的玩家是镇民，他立刻被处决。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": ["已用技能"]
+    },
+    {
+      "id": "slayer",
+      "name": "猎手",
+      "team": "townsfolk",
+      "ability": "每局游戏限一次，你可以在白天时公开选择一名玩家：如果他是恶魔，他死亡。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": ["已用技能"]
+    },
+    {
+      "id": "soldier",
+      "name": "士兵",
+      "team": "townsfolk",
+      "ability": "恶魔的负面能力对你无效。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": []
+    },
+    {
+      "id": "mayor",
+      "name": "镇长",
+      "team": "townsfolk",
+      "ability": "如果只有三名玩家存活且白天没有人被处决，你的阵营获胜。如果你在夜晚死亡，可能会有一名其他玩家代替你死亡。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": []
+    },
+    {
+      "id": "butler",
+      "name": "管家",
+      "team": "outsider",
+      "ability": "每个夜晚，你要选择除你以外的一名玩家：明天白天，只有他投票时你才能投票。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_reminder": "管家选择除自己外的一名玩家作为「主人」。",
+      "other_night_reminder": "管家选择除自己外的一名玩家作为「主人」。",
+      "reminders": ["主人"]
+    },
+    {
+      "id": "drunk",
+      "name": "酒鬼",
+      "team": "outsider",
+      "ability": "你不知道你是酒鬼。你以为你是一个镇民角色，但其实你不是。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": ["酒鬼"]
+    },
+    {
+      "id": "recluse",
+      "name": "陌客",
+      "team": "outsider",
+      "ability": "你可能会被当作邪恶阵营、爪牙或恶魔，即使你已死亡。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": []
+    },
+    {
+      "id": "saint",
+      "name": "圣徒",
+      "team": "outsider",
+      "ability": "如果你死于处决，你的阵营落败。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": []
+    },
+    {
+      "id": "poisoner",
+      "name": "投毒者",
+      "team": "minion",
+      "ability": "每个夜晚，你要选择一名玩家：他在当晚和明天白天中毒。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_reminder": "投毒者选择一名玩家，为其放置「中毒」标记。",
+      "other_night_reminder": "投毒者选择一名玩家，为其放置「中毒」标记。",
+      "reminders": ["中毒"]
+    },
+    {
+      "id": "spy",
+      "name": "间谍",
+      "team": "minion",
+      "ability": "每个夜晚，你能查看魔典。你可能会被当作善良阵营、镇民或外来者，即使你已死亡。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_reminder": "向间谍展示当前完整魔典视图。",
+      "other_night_reminder": "向间谍展示当前完整魔典视图。",
+      "reminders": []
+    },
+    {
+      "id": "scarlet_woman",
+      "name": "猩红女郎",
+      "team": "minion",
+      "ability": "如果大于等于五名玩家存活时（旅行者不计算在内）恶魔死亡，你变成那个恶魔。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_reminder": "",
+      "other_night_reminder": "如果恶魔在白天或今晚死亡且此前存活玩家≥5人，猩红女郎变为小恶魔并获知。",
+      "reminders": ["是恶魔"]
+    },
+    {
+      "id": "baron",
+      "name": "男爵",
+      "team": "minion",
+      "ability": "会有额外的外来者在场。[+2 外来者]",
+      "first_night": false,
+      "other_night": false,
+      "first_night_reminder": "",
+      "other_night_reminder": "",
+      "reminders": [],
+      "setup_modifier": {
+        "outsider": 2,
+        "townsfolk": -2
+      }
+    },
+    {
+      "id": "imp",
+      "name": "小恶魔",
+      "team": "demon",
+      "ability": "每个夜晚*，你要选择一名玩家：他死亡。如果你以这种方式自杀，一名爪牙会变成小恶魔。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_reminder": "",
+      "other_night_reminder": "小恶魔选择一名玩家击杀；若选择自己，则自杀并由一名存活爪牙变为小恶魔。",
+      "reminders": ["死亡"]
+    }
+  ]
+}

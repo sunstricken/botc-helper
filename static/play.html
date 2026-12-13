@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>玩家端 - 血染钟楼</title>
+  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
+</head>
+<body>
+  <div class="container-narrow">
+    <div class="card space-between">
+      <div>
+        <div style="font-weight:700;">房间 <span id="p-code">__ROOM_CODE__</span></div>
+        <div class="muted" id="p-seat-title">未入座</div>
+      </div>
+      <div class="row">
+        <span class="badge warn" id="p-phase">--</span>
+        <span class="badge" id="p-ws">未连接</span>
+      </div>
+    </div>
+
+    <div id="p-join-card" class="card hidden">
+      <h3 style="margin-top:0;">输入昵称入座</h3>
+      <form id="p-join-form">
+        <div class="field">
+          <label for="p-name">你的昵称（方便大家认出你）</label>
+          <input id="p-name" type="text" maxlength="24" placeholder="例如：张三" required />
+        </div>
+        <button type="submit" class="primary" style="width:100%;">入座并加入房间</button>
+      </form>
+    </div>
+
+    <div id="p-main" class="hidden">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="home">我的面板</button>
+        <button class="tab-btn" data-tab="script">角色速查</button>
+        <button class="tab-btn" data-tab="notes">座位笔记</button>
+      </div>
+
+      <div id="tab-home">
+        <div id="p-night-wait" class="card hidden" style="text-align:center; padding:32px 14px;">
+          <div style="font-size:18px; font-weight:700; margin-bottom:8px;">夜晚进行中</div>
+          <div class="muted">请保持安静，等待系统统一交互提示...</div>
+        </div>
+
+        <div id="p-night-choose" class="card hidden"></div>
+        <div id="p-night-info" class="card hidden"></div>
+        <div id="p-vote-card" class="card hidden"></div>
+
+        <div id="p-role-card" class="card">
+          <div class="space-between" style="margin-bottom:8px;">
+            <strong>我的身份卡</strong>
+            <span id="p-alive-badge" class="badge ok">存活</span>
+          </div>
+          <div id="p-role-reveal" class="reveal-box">
+            <div class="reveal-content" id="p-role-content">
+              <div class="muted">等待说书人发牌...</div>
+            </div>
+            <div class="reveal-overlay">长按此处查看身份（防偷窥）</div>
+          </div>
+        </div>
+
+        <div id="p-history-card" class="card">
+          <div class="space-between" style="margin-bottom:8px;">
+            <strong>我的夜晚信息记录</strong>
+            <span class="muted">长按查看</span>
+          </div>
+          <div id="p-history-reveal" class="reveal-box">
+            <div class="reveal-content" id="p-history-content">
+              <div class="muted">暂无记录</div>
+            </div>
+            <div class="reveal-overlay">长按此处查看历史信息</div>
+          </div>
+        </div>
+
+        <div id="p-public-seats" class="card">
+          <strong style="display:block; margin-bottom:8px;">当前座位</strong>
+          <div id="p-seats-list" class="seat-grid"></div>
+        </div>
+
+        <div id="p-end-reveal" class="card hidden"></div>
+      </div>
+
+      <div id="tab-script" class="card hidden">
+        <h3 style="margin-top:0;">剧本角色速查</h3>
+        <div id="p-script-list"></div>
+      </div>
+
+      <div id="tab-notes" class="card hidden">
+        <h3 style="margin-top:0;">本地座位笔记（仅保存在本机）</h3>
+        <div id="p-notes-list"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="__BASE__/static/js/play.js"></script>
+</body>
+</html>
