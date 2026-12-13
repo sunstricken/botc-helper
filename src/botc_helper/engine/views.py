@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from botc_helper.engine.rules import list_single_round_reminders
 from botc_helper.models.room import Room, Seat
 from botc_helper.models.script import ScriptDefinition
 
@@ -140,6 +141,7 @@ def st_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
         "night_queue": list(room.night_queue),
         "night_cursor": room.night_cursor,
         "night_step_state": dict(room.night_step_state),
+        "single_round_reminders": list_single_round_reminders(room),
         "pending_deaths": list(room.pending_deaths),
         "pending_dawn_notes": list(room.pending_dawn_notes),
         "dawn_deaths": list(room.dawn_deaths),

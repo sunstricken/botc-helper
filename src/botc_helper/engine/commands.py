@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from botc_helper.engine import night as night_engine
 from botc_helper.engine import setup as setup_engine
 from botc_helper.engine.manager import RoomManager, RoomRuntime
-from botc_helper.models.room import LogEntry, Seat
+from botc_helper.engine.rules import check_win_suggestion
+from botc_helper.models.room import LogEntry, Reminder, Seat
 
 if TYPE_CHECKING:
     from botc_helper.ws.hub import ConnectionHub
@@ -62,6 +64,18 @@ def _find_seat(rt: RoomRuntime, seat_num: int) -> Seat:
     raise CommandError(f"未找到 {seat_num} 号座位")
 
 
+def _find_night_step(rt: RoomRuntime, step_id: str | None = None) -> dict[str, Any]:
+    if step_id:
+        for step in rt.room.night_queue:
+            if step["step_id"] == step_id:
+                return step
+        raise CommandError(f"未找到夜晚步骤: {step_id}")
+    step = night_engine.current_night_step(rt.room)
+    if step is None:
+        raise CommandError("当前夜晚队列已全部完成")
+    return step
+
+
 async def dispatch(
     manager: RoomManager,
     hub: ConnectionHub,
@@ -78,6 +92,7 @@ async def dispatch(
         room = rt.room
         script = manager.get_script(room.settings.script_id)
 
+        # Player-allowed actions
         if action == "rename":
             new_name = str(data.get("name", "")).strip()
             if not new_name:
@@ -94,9 +109,64 @@ async def dispatch(
             seat.name = new_name
             _add_log(rt, f"{seat.seat_num}号玩家改名：{old_name} -> {new_name}")
 
+        elif action == "submit_choice":
+            if room.phase != "night":
+                raise CommandError("当前不是夜晚阶段")
+            seat_num = actor.seat_num if actor.role == "player" else int(data.get("seat_num", 0))
+            seat = _find_seat(rt, seat_num or 0)
+            prompt = seat.current_choose
+            if prompt is None or prompt.submitted:
+                raise CommandError("当前没有待提交的夜晚选人卡")
+            raw_choices = [int(x) for x in data.get("choices", [])]
+            if len(raw_choices) != prompt.count:
+                raise CommandError(f"请选择 {prompt.count} 名玩家")
+            if len(set(raw_choices)) != len(raw_choices):
+                raise CommandError("不能重复选择同一名玩家")
+            for target_sn in raw_choices:
+                target = _find_seat(rt, target_sn)
+                if not prompt.allow_self and target.seat_num == seat.seat_num:
+                    raise CommandError("不能选择自己")
+                if not prompt.allow_dead and not target.alive:
+                    raise CommandError("不能选择已死亡的玩家")
+
+            prompt.choices = raw_choices
+            prompt.submitted = True
+
+            # Check whether this belongs to an active waking step or a dummy non-waking seat
+            matched_step = next(
+                (
+                    st
+                    for st in room.night_queue
+                    if st.get("step_id") == prompt.step_id
+                    and st.get("kind") == "role"
+                    and not st.get("done")
+                ),
+                None,
+            )
+            if matched_step is not None:
+                room.night_step_state["submitted"] = True
+                room.night_step_state["choices"] = raw_choices
+                if not matched_step.get("has_choice"):
+                    sug = night_engine.compute_suggestion_for_step(
+                        room, script, matched_step, raw_choices
+                    )
+                    room.night_step_state["confirmed"] = True
+                    room.night_step_state["suggestion"] = asdict(sug)
+            else:
+                night_engine.schedule_dummy_info(manager, hub, rt, seat.seat_num)
+
+        elif action == "ack_info":
+            seat_num = actor.seat_num if actor.role == "player" else int(data.get("seat_num", 0))
+            seat = _find_seat(rt, seat_num or 0)
+            if seat.current_info is None:
+                raise CommandError("当前没有待确认的信息")
+            seat.current_info.acknowledged = True
+            night_engine.archive_seat_info(seat)
+
         elif actor.role != "st":
             raise CommandError("只有说书人可执行此操作")
 
+        # Storyteller-only actions
         elif action == "add_seat":
             if room.phase != "lobby":
                 raise CommandError("只有准备大厅可以新增座位")
@@ -242,6 +312,218 @@ async def dispatch(
             if "reveal_on_end" in data:
                 room.settings.reveal_on_end = bool(data["reveal_on_end"])
             _add_log(rt, "更新房间设置")
+
+        elif action == "start_night":
+            if room.phase not in ("setup", "day"):
+                raise CommandError("当前阶段无法入夜")
+            rt.cancel_tasks()
+            for s in room.seats:
+                s.current_choose = None
+                night_engine.archive_seat_info(s)
+            room.night_num += 1
+            room.phase = "night"
+            room.night_killed_seats = []
+            room.pending_deaths = []
+            room.pending_dawn_notes = []
+            room.dawn_deaths = []
+            room.night_queue = []
+            room.night_cursor = 0
+            room.night_step_state = {}
+            room.active_nomination = None
+            room.win_suggestion = None
+            night_engine.build_night_queue(room, script)
+            night_engine.schedule_dummy_prompts(manager, hub, rt)
+            _add_log(rt, f"进入第 {room.night_num} 夜", visibility="public")
+
+        elif action == "push_choose":
+            if room.phase != "night":
+                raise CommandError("当前不是夜晚阶段")
+            step = _find_night_step(rt, data.get("step_id"))
+            if step["kind"] != "role":
+                raise CommandError("邪恶相认步骤无需选人，请直接发送信息")
+            seat = _find_seat(rt, int(step["seat_num"]))
+            prompt = night_engine.build_prompt_for_step(room, script, step)
+            seat.current_choose = prompt
+            room.night_step_state = {
+                "step_id": step["step_id"],
+                "pushed": True,
+                "submitted": False,
+                "confirmed": False,
+                "choices": [],
+                "suggestion": None,
+            }
+
+        elif action == "confirm_choice":
+            if room.phase != "night":
+                raise CommandError("当前不是夜晚阶段")
+            step = _find_night_step(rt, data.get("step_id"))
+            if step["kind"] != "role":
+                raise CommandError("该步骤无需确认选人")
+            seat = _find_seat(rt, int(step["seat_num"]))
+            if "choices" in data and data["choices"] is not None:
+                choices = [int(x) for x in data["choices"]]
+            elif seat.current_choose and seat.current_choose.submitted:
+                choices = list(seat.current_choose.choices)
+            else:
+                choices = []
+
+            night_engine.apply_decision_for_step(room, script, step, choices)
+            sug = night_engine.compute_suggestion_for_step(room, script, step, choices)
+            room.night_step_state = {
+                "step_id": step["step_id"],
+                "pushed": True,
+                "submitted": True,
+                "confirmed": True,
+                "choices": choices,
+                "suggestion": asdict(sug),
+            }
+            night_engine.build_night_queue(room, script)
+            _add_log(
+                rt,
+                f"确认 {step['label']} 行动目标：{choices or '无'}",
+            )
+
+        elif action == "send_info":
+            if room.phase != "night":
+                raise CommandError("当前不是夜晚阶段")
+            step = _find_night_step(rt, data.get("step_id"))
+            if step["kind"] in ("minion_info", "demon_info"):
+                pairs = night_engine.build_team_info_texts(room, script, step["kind"])
+                custom_text = str(data.get("text", "")).strip()
+                for target_sn, msg_text in pairs:
+                    target = _find_seat(rt, target_sn)
+                    final_msg = custom_text or msg_text
+                    night_engine.deliver_info_to_seat(room, target, final_msg)
+                step["done"] = True
+                room.night_step_state = {}
+                night_engine.build_night_queue(room, script)
+                _add_log(rt, f"完成 {step['label']} 信息推送")
+            else:
+                seat = _find_seat(rt, int(step["seat_num"]))
+                choices = list(room.night_step_state.get("choices") or [])
+                if not choices and seat.current_choose and seat.current_choose.submitted:
+                    choices = list(seat.current_choose.choices)
+                sug_dict = room.night_step_state.get("suggestion")
+                if sug_dict is None:
+                    sug = night_engine.compute_suggestion_for_step(room, script, step, choices)
+                    sug_dict = asdict(sug)
+
+                custom_text = str(data.get("text", "")).strip()
+                if custom_text:
+                    final_text = custom_text
+                elif data.get("use_false") and sug_dict.get("false_text"):
+                    final_text = str(sug_dict["false_text"])
+                elif data.get("use_alt") and sug_dict.get("alt_text"):
+                    final_text = str(sug_dict["alt_text"])
+                else:
+                    final_text = str(sug_dict.get("text") or "今晚你没有获得信息。")
+
+                extra: dict[str, Any] = {}
+                if sug_dict.get("grimoire_snapshot"):
+                    extra["grimoire"] = sug_dict["grimoire_snapshot"]
+
+                night_engine.deliver_info_to_seat(room, seat, final_text, extra=extra)
+                step["done"] = True
+                room.night_step_state = {}
+                night_engine.build_night_queue(room, script)
+                _add_log(rt, f"向 {seat.seat_num}号({seat.name}) 发送夜晚信息：{final_text}")
+
+        elif action == "skip_step":
+            if room.phase != "night":
+                raise CommandError("当前不是夜晚阶段")
+            step = _find_night_step(rt, data.get("step_id"))
+            step["done"] = True
+            room.night_step_state = {}
+            night_engine.build_night_queue(room, script)
+            _add_log(rt, f"跳过夜晚步骤：{step['label']}")
+
+        elif action == "add_reminder":
+            seat_num = int(data.get("seat_num", 0))
+            label = str(data.get("label", "")).strip()
+            role_id = str(data.get("role_id", "")).strip() or "custom"
+            single_round = bool(data.get("single_round", False))
+            if not label:
+                raise CommandError("提示标记名称不能为空")
+            seat = _find_seat(rt, seat_num)
+            seat.reminders.append(
+                Reminder(
+                    id=uuid.uuid4().hex[:8],
+                    role_id=role_id,
+                    label=label,
+                    single_round=single_round,
+                )
+            )
+            _add_log(rt, f"为 {seat_num}号 添加标记：{label}")
+
+        elif action == "remove_reminder":
+            seat_num = int(data.get("seat_num", 0))
+            rem_id = str(data.get("reminder_id", "")).strip()
+            seat = _find_seat(rt, seat_num)
+            seat.reminders = [r for r in seat.reminders if r.id != rem_id]
+            _add_log(rt, f"移除 {seat_num}号 的提示标记")
+
+        elif action == "clear_single_round_reminders":
+            target_ids = set(data.get("reminder_ids") or [])
+            removed = 0
+            for s in room.seats:
+                before = len(s.reminders)
+                if target_ids:
+                    s.reminders = [
+                        r for r in s.reminders if not (r.single_round and r.id in target_ids)
+                    ]
+                else:
+                    s.reminders = [r for r in s.reminders if not r.single_round]
+                removed += before - len(s.reminders)
+            _add_log(rt, f"清理了 {removed} 个单回合提示标记")
+
+        elif action == "start_dawn":
+            if room.phase != "night":
+                raise CommandError("只有在夜晚阶段可以进入天亮结算")
+            rt.cancel_tasks()
+            for s in room.seats:
+                s.current_choose = None
+                night_engine.archive_seat_info(s)
+            room.phase = "dawn"
+            _add_log(rt, "进入黎明死亡确认阶段")
+
+        elif action == "set_pending_deaths":
+            if room.phase not in ("night", "dawn"):
+                raise CommandError("当前阶段不可编辑待死亡名单")
+            seats_list = [int(x) for x in data.get("seats", [])]
+            for sn in seats_list:
+                _find_seat(rt, sn)
+            room.pending_deaths = list(dict.fromkeys(seats_list))
+            _add_log(rt, f"调整待死亡名单：{room.pending_deaths}")
+
+        elif action == "announce_dawn":
+            if room.phase != "dawn":
+                raise CommandError("请先进入黎明确认阶段")
+            died: list[int] = []
+            for sn in room.pending_deaths:
+                seat = _find_seat(rt, sn)
+                if seat.alive:
+                    seat.alive = False
+                    died.append(sn)
+            room.dawn_deaths = died
+            room.pending_deaths = []
+            room.pending_dawn_notes = []
+            room.day_num += 1
+            room.phase = "day"
+            room.executed_today_seat = None
+            room.nominators_today = []
+            room.nominees_today = []
+            room.on_the_block_seat = None
+            room.on_the_block_votes = 0
+            room.tied_votes = 0
+            room.active_nomination = None
+            room.day_alerts = []
+            room.win_suggestion = check_win_suggestion(room, script)
+            msg = (
+                f"天亮了，昨晚死亡：{'、'.join(f'{n}号' for n in died)}"
+                if died
+                else "天亮了，昨晚是平安夜"
+            )
+            _add_log(rt, msg, visibility="public")
 
         else:
             raise CommandError(f"未知或未启用的操作: {action}")
