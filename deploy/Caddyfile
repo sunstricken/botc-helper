@@ -1,0 +1,12 @@
+# 示例 1：独立域名部署 (PUBLIC_BASE_URL=https://botc.example.com, APP_ROOT_PATH=)
+botc.example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+
+# 示例 2：子路径 /botc 部署 (PUBLIC_BASE_URL=https://example.com, APP_ROOT_PATH=/botc)
+# handle_path 会自动剥离 /botc 前缀后再转发到 8000 端口
+# example.com {
+#     handle_path /botc/* {
+#         reverse_proxy 127.0.0.1:8000
+#     }
+# }

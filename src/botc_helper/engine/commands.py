@@ -6,6 +6,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from botc_helper.engine import day as day_engine
 from botc_helper.engine import night as night_engine
 from botc_helper.engine import setup as setup_engine
 from botc_helper.engine.manager import RoomManager, RoomRuntime
@@ -162,6 +163,28 @@ async def dispatch(
                 raise CommandError("当前没有待确认的信息")
             seat.current_info.acknowledged = True
             night_engine.archive_seat_info(seat)
+
+        elif action == "cast_vote":
+            if room.phase != "day":
+                raise CommandError("当前不是白天阶段")
+            if room.settings.vote_mode != "phone":
+                raise CommandError("当前房间未开启手机投票模式")
+            seat_num = actor.seat_num if actor.role == "player" else int(data.get("seat_num", 0))
+            vote_val = bool(data.get("vote", False))
+            try:
+                all_voted, yes_seats = day_engine.cast_phone_vote(
+                    room, seat_num or 0, vote_val
+                )
+                if all_voted:
+                    passed, _ = day_engine.finalize_nomination_tally(room, yes_seats)
+                    nom = room.active_nomination or {}
+                    _add_log(
+                        rt,
+                        f"手机投票结束：{nom.get('nominator')}号提名{nom.get('nominee')}号，共 {len(yes_seats)} 票（{'上处决台' if passed else '未上台'}）",
+                        visibility="public",
+                    )
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
 
         elif actor.role != "st":
             raise CommandError("只有说书人可执行此操作")
@@ -524,6 +547,146 @@ async def dispatch(
                 else "天亮了，昨晚是平安夜"
             )
             _add_log(rt, msg, visibility="public")
+
+        elif action == "nominate":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以发起提名")
+            nominator = int(data.get("nominator", 0))
+            nominee = int(data.get("nominee", 0))
+            try:
+                warnings, alerts = day_engine.start_nomination(
+                    room, script, nominator, nominee
+                )
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            _add_log(
+                rt,
+                f"{nominator}号提名 {nominee}号",
+                visibility="public",
+            )
+            for al in alerts:
+                _add_log(rt, al, visibility="st")
+
+        elif action == "record_vote":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以记录投票")
+            yes_seats = [int(x) for x in data.get("yes_seats", [])]
+            try:
+                passed, _ = day_engine.finalize_nomination_tally(room, yes_seats)
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            nom = room.active_nomination or {}
+            _add_log(
+                rt,
+                f"投票结果：{nom.get('nominator')}号提名{nom.get('nominee')}号，{len(yes_seats)} 票（{'上处决台' if passed else '未上台'}）",
+                visibility="public",
+            )
+
+        elif action == "open_vote":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以开启投票")
+            if not room.active_nomination:
+                raise CommandError("请先发起提名")
+            room.active_nomination["open"] = True
+            room.active_nomination["closed"] = False
+
+        elif action == "close_vote":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以结束投票")
+            if not room.active_nomination:
+                raise CommandError("当前没有进行中的投票")
+            yes_seats = [int(x) for x in room.active_nomination.get("yes_seats", [])]
+            try:
+                passed, _ = day_engine.finalize_nomination_tally(room, yes_seats)
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            nom = room.active_nomination or {}
+            _add_log(
+                rt,
+                f"投票结束：{nom.get('nominator')}号提名{nom.get('nominee')}号，{len(yes_seats)} 票（{'上处决台' if passed else '未上台'}）",
+                visibility="public",
+            )
+
+        elif action == "execute":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以执行处决")
+            target_sn = data.get("seat_num")
+            if target_sn is None:
+                target_sn = room.on_the_block_seat
+            if target_sn is None:
+                raise CommandError("当前无人处于处决台，请指定处决座位")
+            try:
+                alerts = day_engine.execute_seat(room, script, int(target_sn))
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            seat = _find_seat(rt, int(target_sn))
+            _add_log(
+                rt,
+                f"处决执行：{seat.seat_num}号({seat.name}) 被处决死亡",
+                visibility="public",
+            )
+            for al in alerts:
+                _add_log(rt, al, visibility="st")
+
+        elif action == "slayer_shot":
+            if room.phase != "day":
+                raise CommandError("猎手只能在白天公开开枪")
+            shooter = int(data.get("shooter", 0))
+            target = int(data.get("target", 0))
+            try:
+                should_die, alerts = day_engine.slayer_shoot(
+                    room, script, shooter, target
+                )
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            _add_log(
+                rt,
+                f"{shooter}号 公开声明猎手对 {target}号 开枪",
+                visibility="public",
+            )
+            for al in alerts:
+                _add_log(rt, al, visibility="st")
+
+        elif action == "kill_seat":
+            seat_num = int(data.get("seat_num", 0))
+            seat = _find_seat(rt, seat_num)
+            seat.alive = False
+            alerts = day_engine.handle_death_triggers(
+                room, script, seat, is_execution=False
+            )
+            _add_log(rt, f"{seat.seat_num}号({seat.name}) 死亡", visibility="public")
+            for al in alerts:
+                _add_log(rt, al, visibility="st")
+
+        elif action == "revive_seat":
+            seat_num = int(data.get("seat_num", 0))
+            seat = _find_seat(rt, seat_num)
+            seat.alive = True
+            room.win_suggestion = check_win_suggestion(room, script)
+            _add_log(rt, f"说书人恢复 {seat.seat_num}号({seat.name}) 为存活状态")
+
+        elif action == "toggle_ghost_vote":
+            seat_num = int(data.get("seat_num", 0))
+            seat = _find_seat(rt, seat_num)
+            seat.ghost_vote_used = bool(data.get("used", not seat.ghost_vote_used))
+            _add_log(
+                rt,
+                f"设置 {seat.seat_num}号 幽灵票状态：{'已使用' if seat.ghost_vote_used else '可用'}",
+            )
+
+        elif action == "end_game":
+            winner = data.get("winner")
+            if winner not in ("good", "evil"):
+                raise CommandError("胜方必须为 good 或 evil")
+            reason = str(data.get("reason", "")).strip() or (
+                "善良阵营获胜" if winner == "good" else "邪恶阵营获胜"
+            )
+            rt.cancel_tasks()
+            room.phase = "ended"
+            room.winner = winner
+            room.win_reason = reason
+            room.win_suggestion = None
+            _add_log(rt, f"游戏结束：{reason}", visibility="public")
 
         else:
             raise CommandError(f"未知或未启用的操作: {action}")

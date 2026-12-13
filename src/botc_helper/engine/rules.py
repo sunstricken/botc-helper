@@ -173,13 +173,6 @@ def check_win_suggestion(room: Room, script: ScriptDefinition) -> dict | None:
                 return {"winner": "evil", "reason": "圣徒被处决，邪恶阵营获胜"}
 
     if not demons_alive:
-        # Check if Scarlet Woman is taking over
-        if any(
-            r.role_id == "scarlet_woman" and r.label == "是恶魔"
-            for s in room.seats
-            for r in s.reminders
-        ):
-            return None
         return {"winner": "good", "reason": "场上已无存活恶魔，善良阵营获胜"}
 
     if len(alive_seats) <= 2 and demons_alive:

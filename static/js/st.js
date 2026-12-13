@@ -444,6 +444,166 @@ function renderNightPanel(view) {
   }
 }
 
+let offlineVoteYes = new Set();
+
+function renderDayPanel(view) {
+  const panel = document.getElementById("st-day-panel");
+  if (view.phase === "ended") {
+    panel.innerHTML = `
+      <h3 style="margin-top:0;">游戏已结束</h3>
+      <div class="badge ${view.winner === "good" ? "good" : "evil"}">${view.winner === "good" ? "善良阵营获胜" : "邪恶阵营获胜"}</div>
+      <div style="margin-top:8px;">${escapeHtml(view.win_reason)}</div>
+    `;
+    return;
+  }
+
+  if (view.phase !== "day") {
+    panel.innerHTML = `<div class="muted">当前不是白天阶段（${phaseLabel(view.phase, view.day_num, view.night_num)}）。请先进入白天。</div>`;
+    return;
+  }
+
+  const seatOpts = view.seats
+    .map((s) => `<option value="${s.seat_num}">${s.seat_num}号 ${escapeHtml(s.name)}${s.alive ? "" : "(死)"}</option>`)
+    .join("");
+
+  const nom = view.active_nomination;
+  let voteHtml = "";
+  if (nom && !nom.closed) {
+    if (view.settings.vote_mode === "offline") {
+      voteHtml = `
+        <div class="card" style="background:var(--surface-2); margin-top:10px;">
+          <div><strong>线下举手记票：</strong>${nom.nominator}号 提名 ${nom.nominee}号（过半需 ${nom.threshold} 票）</div>
+          <div class="choice-grid">
+            ${view.seats
+              .map((s) => {
+                const disabled = !s.alive && s.ghost_vote_used;
+                return `<button type="button" class="choice-btn off-vote-btn ${offlineVoteYes.has(s.seat_num) ? "selected" : ""}" data-seat="${s.seat_num}" ${disabled ? "disabled" : ""}>
+                  ${s.seat_num}号 ${escapeHtml(s.name)}${s.alive ? "" : disabled ? "(无票)" : "(幽灵票)"}
+                </button>`;
+              })
+              .join("")}
+          </div>
+          <button id="d-record-vote" class="primary" style="width:100%;">确认本轮票数（${offlineVoteYes.size} 票）</button>
+        </div>
+      `;
+    } else {
+      voteHtml = `
+        <div class="card" style="background:var(--surface-2); margin-top:10px;">
+          <div><strong>手机投票中：</strong>${nom.nominator}号 提名 ${nom.nominee}号（过半需 ${nom.threshold} 票）</div>
+          <div class="muted" style="margin:6px 0;">已投 ${nom.voted_seats.length} 人 · 当前赞成：${nom.yes_seats.map((n) => `${n}号`).join("、") || "暂无"}</div>
+          <div class="row">
+            ${!nom.open ? `<button id="d-open-vote" class="primary">开启手机投票</button>` : ""}
+            <button id="d-close-vote" class="warn">结束投票并计票</button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  panel.innerHTML = `
+    <div class="space-between">
+      <h3 style="margin:0;">第 ${view.day_num} 天 · 白天流程</h3>
+      <button id="d-go-night" class="secondary sm">结束白天进入夜晚</button>
+    </div>
+
+    <div class="card" style="background:var(--surface-2); margin-top:10px;">
+      <strong>当前处决台：</strong>
+      ${view.on_the_block_seat ? `<span class="badge evil">${view.on_the_block_seat}号（${view.on_the_block_votes} 票）</span>` : `<span class="muted">暂无</span>`}
+      ${view.executed_today_seat ? `<span class="badge dead" style="margin-left:8px;">今日已处决：${view.executed_today_seat}号</span>` : ""}
+      <div class="row" style="margin-top:8px;">
+        <select id="d-exec-seat" style="width:auto; flex:1;">
+          ${view.seats.map((s) => `<option value="${s.seat_num}" ${view.on_the_block_seat === s.seat_num ? "selected" : ""}>${s.seat_num}号 ${escapeHtml(s.name)}</option>`).join("")}
+        </select>
+        <button id="d-execute" class="primary">执行处决</button>
+      </div>
+    </div>
+
+    <div class="card" style="background:var(--surface-2);">
+      <strong>发起提名</strong>
+      <div class="row" style="margin-top:6px;">
+        <select id="d-nominator" style="flex:1;">${seatOpts}</select>
+        <span>提名</span>
+        <select id="d-nominee" style="flex:1;">${seatOpts}</select>
+        <button id="d-nominate" class="warn">提名</button>
+      </div>
+      ${voteHtml}
+    </div>
+
+    <div class="card" style="background:var(--surface-2);">
+      <strong>猎手开枪 / 死亡调整</strong>
+      <div class="row" style="margin-top:6px;">
+        <select id="d-slayer-shooter" style="flex:1;">${seatOpts}</select>
+        <span>射向</span>
+        <select id="d-slayer-target" style="flex:1;">${seatOpts}</select>
+        <button id="d-slayer-btn" class="secondary">记录猎手开枪</button>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <select id="d-kill-seat" style="flex:1;">${seatOpts}</select>
+        <button id="d-kill-btn" class="secondary sm">非处决击杀</button>
+        <button id="d-revive-btn" class="secondary sm">恢复存活</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:8px;">
+      <button id="d-win-good" class="ok">宣布善良阵营获胜</button>
+      <button id="d-win-evil" class="primary">宣布邪恶阵营获胜</button>
+    </div>
+  `;
+
+  document.getElementById("d-go-night").addEventListener("click", () => {
+    act("start_night", {});
+    switchTab("night");
+  });
+  document.getElementById("d-nominate").addEventListener("click", () => {
+    offlineVoteYes = new Set();
+    act("nominate", {
+      nominator: Number(document.getElementById("d-nominator").value),
+      nominee: Number(document.getElementById("d-nominee").value),
+    });
+  });
+  document.getElementById("d-execute").addEventListener("click", () => {
+    act("execute", { seat_num: Number(document.getElementById("d-exec-seat").value) });
+  });
+  document.getElementById("d-slayer-btn").addEventListener("click", () => {
+    act("slayer_shot", {
+      shooter: Number(document.getElementById("d-slayer-shooter").value),
+      target: Number(document.getElementById("d-slayer-target").value),
+    });
+  });
+  document.getElementById("d-kill-btn").addEventListener("click", () => {
+    act("kill_seat", { seat_num: Number(document.getElementById("d-kill-seat").value) });
+  });
+  document.getElementById("d-revive-btn").addEventListener("click", () => {
+    act("revive_seat", { seat_num: Number(document.getElementById("d-kill-seat").value) });
+  });
+  document.getElementById("d-win-good").addEventListener("click", () => {
+    act("end_game", { winner: "good", reason: "说书人宣布善良阵营获胜" });
+  });
+  document.getElementById("d-win-evil").addEventListener("click", () => {
+    act("end_game", { winner: "evil", reason: "说书人宣布邪恶阵营获胜" });
+  });
+
+  panel.querySelectorAll(".off-vote-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sn = Number(btn.dataset.seat);
+      if (offlineVoteYes.has(sn)) offlineVoteYes.delete(sn);
+      else offlineVoteYes.add(sn);
+      renderDayPanel(latestView);
+    });
+  });
+  const recBtn = document.getElementById("d-record-vote");
+  if (recBtn) {
+    recBtn.addEventListener("click", () => {
+      act("record_vote", { yes_seats: [...offlineVoteYes] });
+      offlineVoteYes = new Set();
+    });
+  }
+  const openBtn = document.getElementById("d-open-vote");
+  if (openBtn) openBtn.addEventListener("click", () => act("open_vote", {}));
+  const closeBtn = document.getElementById("d-close-vote");
+  if (closeBtn) closeBtn.addEventListener("click", () => act("close_vote", {}));
+}
+
 function renderAlerts(view) {
   const alertsEl = document.getElementById("st-alerts");
   const blocks = [];
@@ -455,6 +615,11 @@ function renderAlerts(view) {
         <button id="btn-clear-sr" class="warn sm">一键清理全部单回合标记</button>
       </div>
     `);
+  }
+  if (view.day_alerts && view.day_alerts.length > 0) {
+    for (const da of view.day_alerts) {
+      blocks.push(`<div style="margin-top:4px;"><span class="badge warn">白天提示</span> ${escapeHtml(da)}</div>`);
+    }
   }
   if (view.win_suggestion && view.phase !== "ended") {
     blocks.push(`
@@ -505,6 +670,7 @@ function render(view) {
   renderBluffsAndRH(view);
   renderSeats(view);
   renderNightPanel(view);
+  renderDayPanel(view);
 
   const logsEl = document.getElementById("st-logs");
   logsEl.innerHTML = (view.logs || [])
@@ -531,6 +697,30 @@ document.getElementById("btn-add-seat").addEventListener("click", () => act("add
 document.getElementById("st-reveal-toggle").addEventListener("change", (e) => {
   act("update_settings", { reveal_on_end: e.target.checked });
 });
+
+async function downloadLog(format) {
+  try {
+    const res = await fetch(
+      apiUrl(`/api/v1/rooms/${encodeURIComponent(code)}/log?format=${format}`),
+      { headers: { "X-ST-Token": getToken() || "" } }
+    );
+    if (!res.ok) throw new Error("导出失败");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `botc-${code}-log.${format === "text" ? "txt" : "json"}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+document.getElementById("btn-export-txt").addEventListener("click", () => downloadLog("text"));
+document.getElementById("btn-export-json").addEventListener("click", () => downloadLog("json"));
 
 function startSocket() {
   if (socket) socket.close();

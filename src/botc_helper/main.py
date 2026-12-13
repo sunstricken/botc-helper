@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -14,8 +16,10 @@ from botc_helper.config import Settings, get_settings
 from botc_helper.engine.commands import Actor, CommandError, dispatch
 from botc_helper.engine.manager import RoomManager, RoomRuntime
 from botc_helper.engine.views import board_view, player_view, st_view
+from botc_helper.models.script import RoleDef
 from botc_helper.netutil import generate_qr_png, get_candidate_bases, resolve_base_url
 from botc_helper.ratelimit import RateLimiter, get_client_ip
+from botc_helper.scripts.base import parse_script_payload
 from botc_helper.ws.endpoint import handle_websocket
 from botc_helper.ws.hub import ConnectionHub
 
@@ -125,6 +129,85 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 {"id": s.id, "name": s.name, "role_count": len(s.roles)}
                 for s in manager.scripts.values()
             ]
+        }
+
+    @app.post("/api/v1/scripts")
+    async def upload_script(
+        request: Request,
+        script_id: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        raw_bytes = await request.body()
+        if len(raw_bytes) > 200 * 1024:
+            raise HTTPException(status_code=413, detail="剧本 JSON 体积不能超过 200KB")
+        try:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无效的 JSON 格式: {exc}") from exc
+
+        sid = script_id
+        if isinstance(payload, dict) and payload.get("id"):
+            sid = str(payload["id"])
+        elif isinstance(payload, list):
+            for item in payload:
+                if isinstance(item, dict) and item.get("id") == "_meta" and item.get("script_id"):
+                    sid = str(item["script_id"])
+                    break
+
+        if not sid or not re.fullmatch(r"[a-z0-9_-]{2,48}", sid):
+            raise HTTPException(
+                status_code=400,
+                detail="剧本 id 必须只包含小写字母、数字、下划线或短横线（2-48字符）",
+            )
+
+        builtin_ids = {p.stem for p in cfg.scripts_dir.glob("*.json")} if cfg.scripts_dir.exists() else set()
+        if sid in builtin_ids or sid == "trouble_brewing":
+            raise HTTPException(status_code=400, detail="不能覆盖内置剧本")
+
+        role_library: dict[str, RoleDef] = {}
+        for s in manager.scripts.values():
+            for r in s.roles:
+                role_library[r.id] = r
+
+        try:
+            script = parse_script_payload(payload, fallback_id=sid, role_library=role_library)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"剧本校验失败: {exc}") from exc
+
+        cfg.custom_scripts_dir.mkdir(parents=True, exist_ok=True)
+        target = cfg.custom_scripts_dir / f"{script.id}.json"
+        target.write_text(script.model_dump_json(indent=2), encoding="utf-8")
+        manager.reload_scripts()
+        return {"id": script.id, "name": script.name, "role_count": len(script.roles)}
+
+    @app.get("/api/v1/rooms/{code}/log")
+    async def export_log(
+        code: str,
+        format: Literal["json", "text"] = Query(default="json"),
+        x_st_token: str | None = Header(default=None, alias="X-ST-Token"),
+    ) -> Any:
+        rt = _require_room(code)
+        room = rt.room
+        is_public_end = room.phase == "ended" and room.settings.reveal_on_end
+        if not is_public_end:
+            if not manager.verify_st_token(room, x_st_token):
+                raise HTTPException(status_code=401, detail="需要说书人密钥或游戏结束公开后方可导出日志")
+
+        if format == "text":
+            lines = [f"血染钟楼复盘日志 - 房间 {room.code}"]
+            if room.winner:
+                lines.append(f"终局：{room.win_reason}")
+            lines.append("-" * 40)
+            for entry in room.logs:
+                lines.append(f"[{entry.round_label}] {entry.text}")
+            return PlainTextResponse("\n".join(lines) + "\n")
+
+        return {
+            "code": room.code,
+            "script_id": room.settings.script_id,
+            "phase": room.phase,
+            "winner": room.winner,
+            "win_reason": room.win_reason,
+            "logs": [entry.model_dump() for entry in room.logs],
         }
 
     @app.get("/api/v1/net/candidates")
