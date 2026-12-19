@@ -89,9 +89,9 @@
       "ability": "每个夜晚，你要选择两名玩家：你会得知他们之中是否有恶魔。会有一名善良玩家始终被你的能力当作恶魔。",
       "first_night": true,
       "other_night": true,
-      "first_night_reminder": "占卜师选择两名玩家，告知其中是否有恶魔（或红鲱鱼）。",
-      "other_night_reminder": "占卜师选择两名玩家，告知其中是否有恶魔（或红鲱鱼）。",
-      "reminders": ["红鲱鱼"]
+      "first_night_reminder": "占卜师选择两名玩家，告知其中是否有恶魔（或干扰项）。",
+      "other_night_reminder": "占卜师选择两名玩家，告知其中是否有恶魔（或干扰项）。",
+      "reminders": ["干扰项"]
     },
     {
       "id": "undertaker",
@@ -238,13 +238,13 @@
     },
     {
       "id": "scarlet_woman",
-      "name": "猩红女郎",
+      "name": "红唇女郎",
       "team": "minion",
       "ability": "如果大于等于五名玩家存活时（旅行者不计算在内）恶魔死亡，你变成那个恶魔。",
       "first_night": false,
       "other_night": true,
       "first_night_reminder": "",
-      "other_night_reminder": "如果恶魔在白天或今晚死亡且此前存活玩家≥5人，猩红女郎变为小恶魔并获知。",
+      "other_night_reminder": "如果恶魔在白天或今晚死亡且此前存活玩家≥5人，红唇女郎变为小恶魔并获知。",
       "reminders": ["是恶魔"]
     },
     {

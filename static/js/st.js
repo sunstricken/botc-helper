@@ -469,7 +469,7 @@ function renderDock(view) {
                 <button type="button" id="d-start-night" class="primary lg" style="flex:2;">${uiIcon("moon", 18)}进入第 1 夜</button>
               </div>`
         }
-        <button type="button" id="d-open-bluffs" class="ghost sm" style="width:100%;">${uiIcon("settings", 14)}调整不在场身份 / 红鲱鱼</button>
+        <button type="button" id="d-open-bluffs" class="ghost sm" style="width:100%;">${uiIcon("settings", 14)}调整不在场身份 / 干扰项</button>
       </div>
     `;
     document.getElementById("d-auto-setup").addEventListener("click", () => act("auto_setup", {}));
@@ -947,7 +947,7 @@ function renderSeatSheet(view) {
         </button>
         ${!seat.alive ? `<button type="button" id="ss-toggle-ghost" class="secondary sm">${uiIcon("ghost", 14)}${seat.ghost_vote_used ? "恢复幽灵票" : "标记幽灵票已用"}</button>` : ""}
         <button type="button" id="ss-toggle-rh" class="${isRH ? "gold" : "secondary"} sm">
-          ${isRH ? "取消红鲱鱼" : "设为红鲱鱼"}
+          ${isRH ? "取消占卜师干扰项" : "设为占卜师干扰项"}
         </button>
       </div>
 
@@ -1115,9 +1115,9 @@ function renderSettingsSheet(view) {
 
       <div class="card-sub">
         <div class="field" style="margin-bottom:0;">
-          <label for="set-rh-select">占卜师红鲱鱼座位</label>
+          <label for="set-rh-select">占卜师干扰项（宿敌）座位</label>
           <select id="set-rh-select">
-            <option value="">无红鲱鱼</option>
+            <option value="">无干扰项</option>
             ${view.seats
               .map(
                 (s) =>

@@ -198,13 +198,13 @@ def handle_death_triggers(
                 )
             )
             deliver_info_to_seat(
-                room, sw, "恶魔已死亡，你因猩红女郎能力成为了新的小恶魔！"
+                room, sw, "恶魔已死亡，你因红唇女郎能力成为了新的小恶魔！"
             )
             alerts.append(
-                f"恶魔死亡且此前存活 {alive_before} 人（≥5），猩红女郎 {sw.seat_num}号({sw.name}) 已接任为小恶魔！"
+                f"恶魔死亡且此前存活 {alive_before} 人（≥5），红唇女郎 {sw.seat_num}号({sw.name}) 已接任为小恶魔！"
             )
         else:
-            alerts.append("恶魔死亡且无猩红女郎接任，善良阵营获胜！")
+            alerts.append("恶魔死亡且无红唇女郎接任，善良阵营获胜！")
 
     room.win_suggestion = check_win_suggestion(room, script)
     return alerts

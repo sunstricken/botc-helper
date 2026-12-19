@@ -317,7 +317,7 @@ async def dispatch(
                 _find_seat(rt, rh_seat)
             setup_engine.set_seat_red_herring(room, rh_seat)
             room.setup_warnings = setup_engine.validate_setup(room, script)
-            _add_log(rt, f"设置占卜师红鲱鱼：{rh_seat}号" if rh_seat else "清除占卜师红鲱鱼")
+            _add_log(rt, f"设置占卜师干扰项：{rh_seat}号" if rh_seat else "清除占卜师干扰项")
 
         elif action == "deal":
             if len(room.seats) < 5:

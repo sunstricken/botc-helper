@@ -131,10 +131,12 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
 
 
 def set_seat_red_herring(room: Room, seat_num: int | None) -> None:
-    """Update room.red_herring_seat and synchronize the 红鲱鱼 reminder token."""
+    """Update room.red_herring_seat and synchronize the 干扰项 reminder token."""
     for seat in room.seats:
         seat.reminders = [
-            r for r in seat.reminders if not (r.role_id == "fortune_teller" and r.label == "红鲱鱼")
+            r
+            for r in seat.reminders
+            if not (r.role_id == "fortune_teller" and r.label in ("干扰项", "红鲱鱼"))
         ]
     room.red_herring_seat = seat_num
     if seat_num is not None:
@@ -144,7 +146,7 @@ def set_seat_red_herring(room: Room, seat_num: int | None) -> None:
                     Reminder(
                         id=uuid.uuid4().hex[:8],
                         role_id="fortune_teller",
-                        label="红鲱鱼",
+                        label="干扰项",
                         single_round=False,
                     )
                 )

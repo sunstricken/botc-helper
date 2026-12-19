@@ -251,6 +251,7 @@ class FortuneTellerHandler(RoleHandler):
             is_demon, can_misreg = ctx.registers_as(target, "demon")
             is_rh = (
                 ctx.room.red_herring_seat == target.seat_num
+                or ctx.has_reminder(target, "干扰项")
                 or ctx.has_reminder(target, "红鲱鱼")
             )
             if is_demon or is_rh:
