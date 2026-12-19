@@ -10,6 +10,113 @@ window.BOTC = window.BOTC || { base: "", code: "" };
   });
 })();
 
+export const BASE_DISTRIBUTION = {
+  5: [3, 0, 1, 1],
+  6: [3, 1, 1, 1],
+  7: [5, 0, 1, 1],
+  8: [5, 1, 1, 1],
+  9: [5, 2, 1, 1],
+  10: [7, 0, 2, 1],
+  11: [7, 1, 2, 1],
+  12: [7, 2, 2, 1],
+  13: [9, 0, 3, 1],
+  14: [9, 1, 3, 1],
+  15: [9, 2, 3, 1],
+};
+
+export function computeExpectedCounts(seats, script) {
+  const n = (seats || []).length;
+  const base = BASE_DISTRIBUTION[n];
+  const actual = { townsfolk: 0, outsider: 0, minion: 0, demon: 0 };
+  const roles = (script && script.roles) || [];
+  const roleMap = new Map(roles.map((r) => [r.id, r]));
+  const mods = [];
+
+  for (const s of seats || []) {
+    if (!s.role_id) continue;
+    const r = roleMap.get(s.role_id);
+    if (!r) continue;
+    if (actual[r.team] !== undefined) actual[r.team] += 1;
+    if (r.setup_modifier) mods.push(r);
+  }
+
+  if (!base) {
+    return { supported: false, count: n, actual, expected: null, modifiers: [] };
+  }
+
+  const expected = {
+    townsfolk: base[0],
+    outsider: base[1],
+    minion: base[2],
+    demon: base[3],
+  };
+  const modifierLabels = [];
+  for (const r of mods) {
+    const parts = [];
+    for (const [team, delta] of Object.entries(r.setup_modifier)) {
+      if (expected[team] !== undefined) expected[team] = Math.max(0, expected[team] + delta);
+      parts.push(`${teamLabel(team)}${delta >= 0 ? "+" : ""}${delta}`);
+    }
+    if (parts.length) modifierLabels.push(`${r.name}：${parts.join("、")}`);
+  }
+
+  return { supported: true, count: n, actual, expected, modifiers: modifierLabels };
+}
+
+const RECENT_KEY = "botc.recent";
+
+export function getRecentRooms() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(list) ? list.slice(0, 6) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export function saveRecentRoom({ code, role, scriptName = "" }) {
+  if (!code) return;
+  try {
+    const norm = String(code).toUpperCase();
+    const list = getRecentRooms().filter((x) => !(x.code === norm && x.role === role));
+    list.unshift({ code: norm, role, scriptName, ts: Date.now() });
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch (_) {}
+}
+
+export function bindSheetClose(backdropEl, onClose) {
+  if (!backdropEl || backdropEl.dataset.closeBound === "1") return;
+  backdropEl.dataset.closeBound = "1";
+  backdropEl.addEventListener("click", (e) => {
+    if (e.target === backdropEl) onClose();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !backdropEl.classList.contains("hidden")) {
+      onClose();
+    }
+  });
+}
+
+export async function copyText(text, successMsg = "已复制到剪贴板") {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast(successMsg);
+  } catch (_) {
+    showToast("复制失败，请手动长按复制");
+  }
+}
+
 export function apiUrl(path) {
   const base = (window.BOTC.base || "").replace(/\/$/, "");
   return `${base}${path}`;
@@ -30,10 +137,10 @@ export function showToast(msg, durationMs = 2600) {
     document.body.appendChild(el);
   }
   el.textContent = msg;
-  el.style.display = "block";
+  el.classList.add("show");
   clearTimeout(el._timer);
   el._timer = setTimeout(() => {
-    el.style.display = "none";
+    el.classList.remove("show");
   }, durationMs);
 }
 
@@ -68,13 +175,13 @@ export function phaseLabel(phase, dayNum, nightNum) {
     case "lobby":
       return "准备大厅";
     case "setup":
-      return "已发牌·等待入夜";
+      return "已发牌·待入夜";
     case "night":
       return `第 ${nightNum} 夜`;
     case "dawn":
       return `第 ${dayNum} 天·黎明`;
     case "day":
-      return `第 ${dayNum} 天·白天`;
+      return `第 ${dayNum} 天`;
     case "ended":
       return "游戏结束";
     default:
@@ -141,8 +248,8 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
   let reqSeq = 1;
   const pending = new Map();
 
-  function setStatus(text) {
-    if (onStatus) onStatus(text);
+  function setStatus(text, state = "connecting") {
+    if (onStatus) onStatus(text, state);
   }
 
   function clearTimers() {
@@ -154,7 +261,7 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
     if (closedByUser) return;
     const wait = backoffMs;
     backoffMs = Math.min(10000, backoffMs * 2);
-    setStatus(`连接断开，${Math.round(wait / 1000)}秒后重连...`);
+    setStatus(`${Math.round(wait / 1000)}s 重连`, "offline");
     setTimeout(connect, wait);
   }
 
@@ -163,7 +270,7 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
-    setStatus("正在连接...");
+    setStatus("连接中", "connecting");
     ws = new WebSocket(wsUrl(code));
 
     ws.onopen = () => {
@@ -171,7 +278,7 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
       backoffMs = 1000;
       const token = getToken ? getToken() : null;
       ws.send(JSON.stringify({ type: "auth", role, token }));
-      setStatus("已连接");
+      setStatus("已连接", "online");
       clearTimers();
       clientPingTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -218,6 +325,7 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
       for (const [, p] of pending) p.reject(new Error("连接已断开"));
       pending.clear();
       if (ev.code === 4001 || ev.code === 4002 || ev.code === 4004) {
+        setStatus(ev.reason || "已拒绝", "offline");
         if (onAuthError) onAuthError(ev.reason || "连接被拒绝");
         return;
       }

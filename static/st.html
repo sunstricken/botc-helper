@@ -2,142 +2,149 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>说书人魔典 - 血染钟楼</title>
   <link rel="stylesheet" href="__BASE__/static/css/app.css" />
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
-  <div class="container">
-    <div class="card space-between">
-      <div>
-        <h2 style="margin:0;">说书人魔典 · 房间 <span id="st-code">__ROOM_CODE__</span></h2>
-        <div class="muted" id="st-meta">加载中...</div>
-      </div>
-      <div class="row">
-        <span class="badge warn" id="st-phase">--</span>
-        <span class="badge" id="st-ws">未连接</span>
-      </div>
+  <header class="app-header">
+    <div class="header-left">
+      <button type="button" id="st-code-chip" class="room-chip mono" title="点击复制房间码">__ROOM_CODE__</button>
+      <span class="phase-chip" id="st-phase">--</span>
+      <span class="ws-dot" id="st-ws-dot" title="连接状态"></span>
     </div>
+    <div class="header-right">
+      <button type="button" id="btn-toggle-view" class="icon-btn" title="切换环形/列表视图"></button>
+      <button type="button" id="btn-open-qr" class="icon-btn" title="扫码邀请与大屏链接"></button>
+      <button type="button" id="btn-open-settings" class="icon-btn" title="不在场身份、红鲱鱼与设置"></button>
+      <button type="button" id="btn-open-logs" class="icon-btn" title="复盘日志与导出"></button>
+    </div>
+  </header>
 
-    <div id="st-auth-card" class="card hidden">
+  <main class="st-container">
+    <!-- 鉴权恢复卡片 -->
+    <div id="st-auth-card" class="card card-gold hidden" style="max-width:420px; margin:40px auto;">
       <h3 style="margin-top:0;">需要说书人权限</h3>
       <form id="st-login-form">
         <div class="field">
           <label for="st-pw-input">输入建房时设置的恢复口令</label>
           <input id="st-pw-input" type="password" placeholder="说书人口令" required />
         </div>
-        <button type="submit" class="primary">验证并接管魔典</button>
+        <button type="submit" class="primary lg" style="width:100%;">验证并接管魔典</button>
       </form>
     </div>
 
+    <!-- 主工作区 -->
     <div id="st-main" class="hidden">
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="grimoire">魔典与配牌</button>
-        <button class="tab-btn" data-tab="night">夜晚调度</button>
-        <button class="tab-btn" data-tab="day">白天与投票</button>
-        <button class="tab-btn" data-tab="share">二维码与日志</button>
-      </div>
+      <div id="st-alerts-strip" class="alerts-strip hidden"></div>
 
-      <div id="st-warnings" class="card hidden" style="border-color:var(--warn);"></div>
-      <div id="st-alerts" class="card hidden" style="border-color:var(--accent);"></div>
-
-      <div id="tab-grimoire">
-        <div class="card row">
-          <button id="btn-auto-setup" class="primary">随机配牌</button>
-          <button id="btn-deal" class="ok">确认发牌（玩家看身份）</button>
-          <button id="btn-start-night" class="secondary">进入夜晚</button>
-          <button id="btn-start-dawn" class="secondary">天亮结算</button>
-          <button id="btn-add-seat" class="secondary">新增空座</button>
-        </div>
-
-        <div id="st-bluffs-card" class="card">
-          <div class="space-between" style="margin-bottom:8px;">
-            <strong>恶魔不在场善良身份（3个）与红鲱鱼</strong>
-          </div>
-          <div class="grid-2">
-            <div class="row" id="st-bluffs-row"></div>
-            <div class="row">
-              <span class="muted">红鲱鱼座位：</span>
-              <select id="st-rh-select" style="width:auto; flex:1;"></select>
+      <div class="st-layout">
+        <!-- 左侧主画布：环形魔典 / 紧凑列表 -->
+        <section id="pane-board" class="st-pane">
+          <div class="card card-gold" style="padding:12px;">
+            <div class="space-between" style="margin-bottom:8px;">
+              <div class="muted" id="st-meta" style="font-size:12px;">加载中...</div>
+              <span class="muted" style="font-size:11px;">点击任意座位打开详情抽屉</span>
             </div>
+            <div id="st-ring-view"></div>
+            <div id="st-list-view" class="hidden"></div>
           </div>
-        </div>
+        </section>
 
-        <div class="card table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>座号</th>
-                <th>玩家</th>
-                <th>角色</th>
-                <th>状态</th>
-                <th>提示标记</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="st-seats-tbody"></tbody>
-          </table>
+        <!-- 右侧阶段控制坞（只展示当前阶段相关流程） -->
+        <aside id="pane-dock" class="st-pane mob-hidden">
+          <div id="st-dock" class="card"></div>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <!-- 手机端底部切换栏（桌面 >=960px 自动隐藏） -->
+  <nav id="st-mobile-nav" class="bottom-nav st-mobile-nav hidden">
+    <button type="button" class="nav-item active" data-pane="board">
+      <span id="nav-ico-board"></span>
+      <span>魔典圆桌</span>
+    </button>
+    <button type="button" class="nav-item" data-pane="dock">
+      <span id="nav-ico-dock"></span>
+      <span>当前控制</span>
+      <span id="nav-dock-dot" class="nav-dot hidden"></span>
+    </button>
+  </nav>
+
+  <!-- 座位详情抽屉（Seat Inspector Sheet） -->
+  <div id="seat-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="seat-sheet-title">座位详情</h3>
+        <button type="button" id="seat-sheet-close" class="icon-btn"></button>
+      </div>
+      <div class="sheet-body" id="seat-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- 魔典设置抽屉（不在场身份 / 红鲱鱼 / 投票与终局设置） -->
+  <div id="settings-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>魔典设置</h3>
+        <button type="button" id="settings-sheet-close" class="icon-btn"></button>
+      </div>
+      <div class="sheet-body" id="settings-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- 复盘日志抽屉 -->
+  <div id="logs-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>复盘编年史</h3>
+        <div class="row">
+          <button type="button" id="btn-export-txt" class="secondary sm">导出 TXT</button>
+          <button type="button" id="btn-export-json" class="secondary sm">导出 JSON</button>
+          <button type="button" id="logs-sheet-close" class="icon-btn"></button>
         </div>
       </div>
+      <div class="sheet-body" id="logs-sheet-body"></div>
+    </div>
+  </div>
 
-      <div id="tab-night" class="hidden">
-        <div id="st-night-panel" class="card"></div>
+  <!-- 扫码邀请弹窗 -->
+  <div id="qr-modal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="space-between" style="margin-bottom:12px;">
+        <h3 style="margin:0;">扫码入座与大屏</h3>
+        <button type="button" id="qr-modal-close" class="icon-btn"></button>
       </div>
-
-      <div id="tab-day" class="hidden">
-        <div id="st-day-panel" class="card"></div>
+      <div class="field">
+        <label for="st-base-select">局域网 / 公网基地址（多网卡可切换）</label>
+        <select id="st-base-select"></select>
       </div>
-
-      <div id="tab-share" class="hidden">
-        <div class="card">
-          <h3 style="margin-top:0;">扫码入座与大屏链接</h3>
-          <div class="field">
-            <label for="st-base-select">局域网/公网基地址（多网卡可切换）</label>
-            <select id="st-base-select"></select>
-          </div>
-          <div class="grid-2" style="align-items:center;">
-            <div>
-              <img id="st-qr-img" class="qr-img" alt="玩家扫码入座二维码" />
-            </div>
-            <div>
-              <div class="field">
-                <label>玩家入座链接</label>
-                <div class="row">
-                  <input id="st-play-url" readonly style="flex:1;" />
-                  <button type="button" id="copy-play-url" class="secondary sm">复制</button>
-                </div>
-              </div>
-              <div class="field">
-                <label>公共大屏链接</label>
-                <div class="row">
-                  <input id="st-board-url" readonly style="flex:1;" />
-                  <button type="button" id="copy-board-url" class="secondary sm">复制</button>
-                </div>
-              </div>
-              <div class="row" style="margin-top:8px;">
-                <label class="row" style="gap:6px; cursor:pointer;">
-                  <input id="st-reveal-toggle" type="checkbox" style="width:auto;" />
-                  <span>终局公开魔典与日志</span>
-                </label>
-              </div>
-            </div>
-          </div>
+      <div style="margin:12px 0;">
+        <img id="st-qr-img" class="qr-img" alt="玩家扫码入座二维码" />
+      </div>
+      <div class="field">
+        <label>玩家入座链接</label>
+        <div class="row-nowrap">
+          <input id="st-play-url" readonly style="flex:1;" />
+          <button type="button" id="copy-play-url" class="secondary sm">复制</button>
         </div>
-
-        <div class="card">
-          <div class="space-between" style="margin-bottom:8px;">
-            <h3 style="margin:0;">复盘日志</h3>
-            <div class="row">
-              <button id="btn-export-txt" class="secondary sm">导出文本</button>
-              <button id="btn-export-json" class="secondary sm">导出 JSON</button>
-            </div>
-          </div>
-          <div id="st-logs" style="max-height:360px; overflow:auto; font-size:13px;"></div>
+      </div>
+      <div class="field">
+        <label>公共大屏链接</label>
+        <div class="row-nowrap">
+          <input id="st-board-url" readonly style="flex:1;" />
+          <button type="button" id="copy-board-url" class="secondary sm">复制</button>
+          <button type="button" id="open-board-url" class="gold sm">打开</button>
         </div>
       </div>
     </div>
   </div>
+
   <script type="module" src="__BASE__/static/js/st.js"></script>
 </body>
 </html>

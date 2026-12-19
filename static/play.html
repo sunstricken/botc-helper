@@ -8,91 +8,149 @@
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
-  <div class="container-narrow">
-    <div class="card space-between">
-      <div>
-        <div style="font-weight:700;">房间 <span id="p-code">__ROOM_CODE__</span></div>
-        <div class="muted" id="p-seat-title">未入座</div>
-      </div>
-      <div class="row">
-        <span class="badge warn" id="p-phase">--</span>
-        <span class="badge" id="p-ws">未连接</span>
-      </div>
+  <header class="app-header">
+    <div class="header-left">
+      <span class="room-chip mono" id="p-code-chip">__ROOM_CODE__</span>
+      <span id="p-seat-title" class="muted" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">未入座</span>
     </div>
+    <div class="header-right">
+      <span class="phase-chip" id="p-phase">--</span>
+      <span class="ws-dot" id="p-ws-dot"></span>
+    </div>
+  </header>
 
-    <div id="p-join-card" class="card hidden">
-      <h3 style="margin-top:0;">输入昵称入座</h3>
+  <main class="player-container">
+    <!-- 入座卡片 -->
+    <div id="p-join-card" class="card card-gold hidden" style="margin-top:24px;">
+      <div style="text-align:center; margin-bottom:14px;">
+        <div class="portal-crest" id="p-join-crest" style="width:52px; height:52px; margin-bottom:8px;"></div>
+        <h3 style="margin:0 0 4px;">加入房间 <span class="mono">__ROOM_CODE__</span></h3>
+        <div class="muted" id="p-join-meta">正在读取房间信息...</div>
+      </div>
       <form id="p-join-form">
         <div class="field">
           <label for="p-name">你的昵称（方便大家认出你）</label>
           <input id="p-name" type="text" maxlength="24" placeholder="例如：张三" required />
         </div>
-        <button type="submit" class="primary" style="width:100%;">入座并加入房间</button>
+        <button type="submit" class="primary lg" style="width:100%;">入座并加入房间</button>
       </form>
     </div>
 
+    <!-- 已入座主界面 -->
     <div id="p-main" class="hidden">
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="home">我的面板</button>
-        <button class="tab-btn" data-tab="script">角色速查</button>
-        <button class="tab-btn" data-tab="notes">座位笔记</button>
-      </div>
-
-      <div id="tab-home">
-        <div id="p-night-wait" class="card hidden" style="text-align:center; padding:32px 14px;">
-          <div style="font-size:18px; font-weight:700; margin-bottom:8px;">夜晚进行中</div>
-          <div class="muted">请保持安静，等待系统统一交互提示...</div>
+      <!-- Tab 1: 身份 / 夜晚幕布 -->
+      <section id="tab-home" class="stack">
+        <!-- 夜晚沉浸幕布 -->
+        <div id="p-night-curtain" class="hidden">
+          <div id="p-night-wait" class="card night-curtain-card">
+            <div class="night-moon-pulse" id="p-moon-icon"></div>
+            <div style="font-size:17px; font-weight:700;">夜晚进行中</div>
+            <div class="muted" style="font-size:13px;">请保持安静，等待统一提示...</div>
+          </div>
+          <div id="p-night-choose" class="card hidden"></div>
+          <div id="p-night-info" class="card hidden"></div>
         </div>
 
-        <div id="p-night-choose" class="card hidden"></div>
-        <div id="p-night-info" class="card hidden"></div>
-        <div id="p-vote-card" class="card hidden"></div>
+        <!-- 白天/准备/终局内容 -->
+        <div id="p-day-home" class="stack">
+          <div id="p-vote-card" class="card card-gold hidden"></div>
 
-        <div id="p-role-card" class="card">
-          <div class="space-between" style="margin-bottom:8px;">
-            <strong>我的身份卡</strong>
-            <span id="p-alive-badge" class="badge ok">存活</span>
-          </div>
-          <div id="p-role-reveal" class="reveal-box">
-            <div class="reveal-content" id="p-role-content">
-              <div class="muted">等待说书人发牌...</div>
+          <div id="p-dawn-banner" class="alert-bar hidden"></div>
+
+          <div id="p-role-card" class="card card-gold">
+            <div class="space-between" style="margin-bottom:10px;">
+              <strong style="font-size:14px;">我的身份</strong>
+              <span id="p-alive-badge" class="badge ok">存活</span>
             </div>
-            <div class="reveal-overlay">长按此处查看身份（防偷窥）</div>
-          </div>
-        </div>
-
-        <div id="p-history-card" class="card">
-          <div class="space-between" style="margin-bottom:8px;">
-            <strong>我的夜晚信息记录</strong>
-            <span class="muted">长按查看</span>
-          </div>
-          <div id="p-history-reveal" class="reveal-box">
-            <div class="reveal-content" id="p-history-content">
-              <div class="muted">暂无记录</div>
+            <div id="p-role-reveal" class="reveal-box">
+              <div class="reveal-content" id="p-role-content">
+                <div class="muted" style="text-align:center;">等待说书人发牌...</div>
+              </div>
+              <div class="reveal-overlay">
+                <div class="wax-seal" id="p-wax-icon"></div>
+                <span>按住查看身份（松手隐藏）</span>
+              </div>
             </div>
-            <div class="reveal-overlay">长按此处查看历史信息</div>
           </div>
+
+          <details id="p-history-details" class="clean-details card" style="padding:0 14px;">
+            <summary>
+              <span style="display:flex; align-items:center; gap:6px;"><span id="p-hist-ico"></span>我的夜晚信息记录</span>
+              <span class="badge" id="p-hist-count">0</span>
+            </summary>
+            <div style="padding-bottom:14px;">
+              <div id="p-history-reveal" class="reveal-box">
+                <div class="reveal-content" id="p-history-content">
+                  <div class="muted" style="text-align:center;">暂无记录</div>
+                </div>
+                <div class="reveal-overlay">
+                  <span>长按此处查看历史信息</span>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <div id="p-end-reveal" class="card card-gold hidden"></div>
         </div>
+      </section>
 
-        <div id="p-public-seats" class="card">
-          <strong style="display:block; margin-bottom:8px;">当前座位</strong>
-          <div id="p-seats-list" class="seat-grid"></div>
+      <!-- Tab 2: 广场 -->
+      <section id="tab-square" class="hidden">
+        <div class="card card-gold" style="padding:12px;">
+          <div class="space-between" style="margin-bottom:8px;">
+            <strong>城镇广场</strong>
+            <button type="button" id="p-sq-toggle" class="icon-btn" title="切换环形/列表"></button>
+          </div>
+          <div id="p-sq-ring"></div>
+          <div id="p-sq-list" class="hidden"></div>
         </div>
+      </section>
 
-        <div id="p-end-reveal" class="card hidden"></div>
-      </div>
-
-      <div id="tab-script" class="card hidden">
-        <h3 style="margin-top:0;">剧本角色速查</h3>
+      <!-- Tab 3: 剧本速查 -->
+      <section id="tab-script" class="hidden">
+        <div class="segmented" style="margin-bottom:10px;" id="p-script-filter">
+          <button type="button" class="seg-btn active" data-team="all">全部</button>
+          <button type="button" class="seg-btn" data-team="townsfolk">镇民</button>
+          <button type="button" class="seg-btn" data-team="outsider">外来者</button>
+          <button type="button" class="seg-btn" data-team="minion">爪牙</button>
+          <button type="button" class="seg-btn" data-team="demon">恶魔</button>
+        </div>
         <div id="p-script-list"></div>
-      </div>
+      </section>
 
-      <div id="tab-notes" class="card hidden">
-        <h3 style="margin-top:0;">本地座位笔记（仅保存在本机）</h3>
-        <div id="p-notes-list"></div>
-      </div>
+      <!-- Tab 4: 本地笔记 -->
+      <section id="tab-notes" class="hidden">
+        <div class="card">
+          <div class="space-between" style="margin-bottom:8px;">
+            <strong>本地座位笔记</strong>
+            <span class="muted" style="font-size:11px;">仅保存在本机</span>
+          </div>
+          <div id="p-notes-list" class="stack"></div>
+        </div>
+      </section>
     </div>
-  </div>
+  </main>
+
+  <nav id="p-bottom-nav" class="bottom-nav hidden">
+    <button type="button" class="nav-item active" data-tab="home">
+      <span id="p-nav-home"></span>
+      <span>身份</span>
+      <span id="p-home-dot" class="nav-dot hidden"></span>
+    </button>
+    <button type="button" class="nav-item" data-tab="square">
+      <span id="p-nav-square"></span>
+      <span>广场</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="script">
+      <span id="p-nav-script"></span>
+      <span>剧本</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="notes">
+      <span id="p-nav-notes"></span>
+      <span>笔记</span>
+    </button>
+  </nav>
+
   <script type="module" src="__BASE__/static/js/play.js"></script>
 </body>
 </html>

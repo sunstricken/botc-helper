@@ -8,22 +8,47 @@
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
-  <div class="container">
-    <div class="card space-between">
-      <div>
-        <h2 style="margin:0;">房间 <span id="b-code">__ROOM_CODE__</span> · 公共大屏</h2>
-        <div class="muted" id="b-script">加载中...</div>
+  <div class="board-shell">
+    <div class="board-topbar">
+      <div class="row">
+        <span class="room-chip mono" id="b-code-chip" title="点击复制房间码">__ROOM_CODE__</span>
+        <div>
+          <div style="font-weight:700; font-size:15px;" id="b-script">加载中...</div>
+          <div class="muted" style="font-size:12px;" id="b-sub">公共广场 · 无剧透视图</div>
+        </div>
       </div>
       <div class="row">
-        <span class="badge warn" id="b-phase">--</span>
-        <span class="badge" id="b-ws">连接中</span>
+        <span class="phase-chip" id="b-phase">--</span>
+        <span class="badge"><span class="ws-dot" id="b-ws-dot"></span><span id="b-ws">连接中</span></span>
+        <button type="button" id="b-qr-toggle" class="icon-btn" title="显示/隐藏入座二维码"></button>
+        <button type="button" id="b-reveal-btn" class="gold sm hidden">终局复盘</button>
       </div>
     </div>
 
-    <div id="b-status-banner" class="card hidden"></div>
-    <div id="b-seats" class="seat-grid"></div>
-    <div id="b-reveal" class="card hidden" style="margin-top:12px;"></div>
+    <div class="board-stage">
+      <div id="b-ring" style="width:100%;"></div>
+    </div>
+
+    <!-- 大厅默认显示的右下角浮动扫码卡（开局后自动收起） -->
+    <div id="b-qr-float" class="card card-gold board-qr-float hidden">
+      <div style="font-size:12px; font-weight:700; color:var(--gold); margin-bottom:6px;">扫码入座</div>
+      <img id="b-qr-img" class="qr-img" alt="玩家扫码入座二维码" />
+      <div class="muted mono" style="margin-top:6px; font-size:12px;" id="b-qr-code">__ROOM_CODE__</div>
+    </div>
   </div>
+
+  <!-- 终局揭晓抽屉 -->
+  <div id="b-reveal-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="b-reveal-title">终局揭晓</h3>
+        <button type="button" id="b-reveal-close" class="icon-btn"></button>
+      </div>
+      <div class="sheet-body" id="b-reveal-body"></div>
+    </div>
+  </div>
+
   <script type="module" src="__BASE__/static/js/board.js"></script>
 </body>
 </html>

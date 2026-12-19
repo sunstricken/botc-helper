@@ -3,77 +3,141 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>血染钟楼面杀辅助器</title>
+  <title>血染钟楼 · 面杀辅助器</title>
   <link rel="stylesheet" href="__BASE__/static/css/app.css" />
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
-  <div class="container-narrow">
-    <div class="card">
-      <h2 style="margin:0 0 4px;">血染钟楼 · 面杀辅助器</h2>
-      <div class="muted">手机端优先 · 降低场外 · 局域网/公网双适配</div>
+  <div class="portal-shell">
+    <div class="portal-brand">
+      <div class="portal-crest" id="portal-crest"></div>
+      <h1>血染钟楼</h1>
+      <p>面杀魔典 · 零外网离线 · 降低场外</p>
     </div>
 
-    <div class="card">
-      <h3 style="margin-top:0;">创建新房间（说书人）</h3>
-      <form id="create-form">
+    <div id="recent-bar" class="recent-bar hidden">
+      <div class="muted" style="margin-bottom:6px; font-size:12px;">最近房间</div>
+      <div id="recent-scroll" class="recent-scroll"></div>
+    </div>
+
+    <div class="card card-gold portal-card">
+      <div class="segmented" style="margin-bottom:16px;" role="tablist">
+        <button type="button" class="seg-btn active" data-mode="join">加入房间</button>
+        <button type="button" class="seg-btn" data-mode="create">创建房间</button>
+        <button type="button" class="seg-btn" data-mode="recover">说书人恢复</button>
+      </div>
+
+      <!-- 模式 1：加入房间（默认） -->
+      <form id="join-form" class="mode-panel" data-panel="join">
+        <div class="field">
+          <label for="join-code" style="text-align:center;">输入 6 位房间码</label>
+          <input
+            id="join-code"
+            class="room-code-input mono"
+            type="text"
+            maxlength="8"
+            placeholder="AB3XYZ"
+            autocomplete="off"
+            required
+          />
+        </div>
+        <button type="submit" class="primary lg" style="width:100%; margin-bottom:8px;">
+          <span id="ico-join-btn"></span>作为玩家入座
+        </button>
+        <button type="button" id="open-board-btn" class="secondary" style="width:100%;">
+          <span id="ico-board-btn"></span>打开公共大屏 / 观战
+        </button>
+      </form>
+
+      <!-- 模式 2：创建房间 -->
+      <form id="create-form" class="mode-panel hidden" data-panel="create">
         <div class="field">
           <label for="script-select">选择剧本</label>
-          <select id="script-select"></select>
+          <div class="row-nowrap">
+            <select id="script-select" style="flex:1;"></select>
+            <button type="button" id="btn-open-upload" class="icon-btn" title="上传自定义剧本 JSON"></button>
+          </div>
         </div>
-        <div class="field">
-          <label for="vote-mode">投票方式</label>
-          <select id="vote-mode">
-            <option value="offline">线下举手投票（说书人记录）</option>
-            <option value="phone">手机在线投票（玩家端表决）</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="st-password">说书人恢复口令（可选，用于换设备恢复控制）</label>
-          <input id="st-password" type="password" placeholder="留空则仅凭设备密钥访问" />
-        </div>
-        <div class="field row" style="align-items:center;">
-          <input id="reveal-on-end" type="checkbox" checked style="width:auto;" />
-          <label for="reveal-on-end" style="margin:0;">游戏结束后向全员公开魔典与复盘日志</label>
-        </div>
-        <button type="submit" class="primary" style="width:100%;">创建房间并进入魔典</button>
-      </form>
-    </div>
 
-    <div class="card">
-      <h3 style="margin-top:0;">加入房间（玩家）</h3>
-      <form id="join-form">
         <div class="field">
-          <label for="join-code">房间码（6位）</label>
-          <input id="join-code" type="text" maxlength="8" placeholder="例如 AB3XYZ" style="text-transform:uppercase;" required />
+          <label>投票方式</label>
+          <div class="vote-mode-grid">
+            <button type="button" class="vote-mode-card active" data-vote="offline">
+              <span id="ico-vote-offline"></span>
+              <strong>线下举手</strong>
+              <span>说书人点击记票</span>
+            </button>
+            <button type="button" class="vote-mode-card" data-vote="phone">
+              <span id="ico-vote-phone"></span>
+              <strong>手机在线</strong>
+              <span>全员手机表决</span>
+            </button>
+          </div>
         </div>
-        <button type="submit" style="width:100%;">进入玩家入座页面</button>
-      </form>
-    </div>
 
-    <div class="card">
-      <h3 style="margin-top:0;">恢复说书人控制</h3>
-      <form id="recover-form">
+        <details class="clean-details" style="margin-bottom:14px;">
+          <summary>
+            <span>更多房间设置（口令 / 终局公开）</span>
+            <span id="ico-more-chev"></span>
+          </summary>
+          <div class="field">
+            <label for="st-password">说书人恢复口令（可选）</label>
+            <input id="st-password" type="password" placeholder="用于换设备接管魔典" />
+          </div>
+          <div class="field" style="flex-direction:row; align-items:center; gap:8px;">
+            <input id="reveal-on-end" type="checkbox" checked style="width:18px; height:18px;" />
+            <label for="reveal-on-end" style="margin:0; font-size:13px; color:var(--text);">终局向全员公开魔典与复盘日志</label>
+          </div>
+        </details>
+
+        <button type="submit" class="gold lg" style="width:100%;">
+          <span id="ico-create-btn"></span>创建魔典房间
+        </button>
+      </form>
+
+      <!-- 模式 3：说书人恢复 -->
+      <form id="recover-form" class="mode-panel hidden" data-panel="recover">
         <div class="field">
           <label for="recover-code">房间码</label>
-          <input id="recover-code" type="text" maxlength="8" placeholder="输入房间码" style="text-transform:uppercase;" required />
+          <input id="recover-code" class="room-code-input mono" type="text" maxlength="8" placeholder="AB3XYZ" autocomplete="off" required />
         </div>
         <div class="field">
-          <label for="recover-password">说书人口令（若本机已有密钥可留空直接进入）</label>
-          <input id="recover-password" type="password" placeholder="建房时设置的口令" />
+          <label for="recover-password">说书人口令（本机已有密钥可留空直入）</label>
+          <input id="recover-password" type="password" placeholder="建房时设置的恢复口令" />
         </div>
-        <button type="submit" class="secondary" style="width:100%;">恢复说书人端</button>
-      </form>
-    </div>
-
-    <div class="card">
-      <h3 style="margin-top:0;">公共大屏 / 观战入口</h3>
-      <form id="board-form" class="row">
-        <input id="board-code" type="text" maxlength="8" placeholder="输入房间码" style="text-transform:uppercase; flex:1;" required />
-        <button type="submit" class="secondary">打开大屏</button>
+        <button type="submit" class="primary lg" style="width:100%;">
+          <span id="ico-recover-btn"></span>恢复说书人控制
+        </button>
       </form>
     </div>
   </div>
+
+  <!-- 上传自定义剧本弹窗 -->
+  <div id="upload-modal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="space-between" style="margin-bottom:12px;">
+        <h3 style="margin:0; display:flex; align-items:center; gap:6px;"><span id="ico-upload-title"></span>上传自定义剧本</h3>
+        <button type="button" id="btn-close-upload" class="icon-btn"></button>
+      </div>
+      <div class="field">
+        <label for="custom-script-id">剧本 ID（仅限小写字母、数字、_ 或 -，官方列表格式必填）</label>
+        <input id="custom-script-id" type="text" placeholder="例如 my_homebrew" />
+      </div>
+      <div class="field">
+        <label for="custom-script-file">选择 JSON 文件（最大 200KB）</label>
+        <input id="custom-script-file" type="file" accept=".json,application/json" />
+      </div>
+      <div class="field">
+        <label for="custom-script-json">或直接粘贴剧本 JSON</label>
+        <textarea id="custom-script-json" rows="7" placeholder='{"id":"my_script","name":"自定义剧本","roles":[...]}'></textarea>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" id="btn-cancel-upload" class="secondary">取消</button>
+        <button type="button" id="btn-submit-upload" class="gold">上传并加载</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="__BASE__/static/js/portal.js"></script>
 </body>
 </html>
