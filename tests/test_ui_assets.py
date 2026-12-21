@@ -31,6 +31,8 @@ def test_all_pages_render_offline_without_placeholders(client: TestClient):
         html = res.text
         assert "__BASE__" not in html, path
         assert "__ROOM_CODE__" not in html, path
+        assert "__ASSET_VER__" not in html, path
+        assert "no-cache" in res.headers.get("cache-control", "")
         assert "window.BOTC" in html, path
         assert "http://" not in html, f"external http link in {path}"
         assert "https://" not in html, f"external https link in {path}"
@@ -42,6 +44,7 @@ def test_all_static_assets_available_and_offline(client: TestClient):
     for path in ASSETS:
         res = client.get(path)
         assert res.status_code == 200, path
+        assert "no-cache" in res.headers.get("cache-control", ""), path
         text = res.text
         assert "fonts.googleapis.com" not in text
         assert "cdn." not in text

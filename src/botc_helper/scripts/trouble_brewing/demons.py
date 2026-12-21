@@ -98,11 +98,22 @@ class ImpHandler(RoleHandler):
 
         # Check Mayor bounce
         if target.role_id == "mayor" and not ctx.is_impaired(target):
+            if len(choices) >= 2:
+                bounce_sn = choices[1]
+                bounce_seat = ctx.seat_by_num(bounce_sn)
+                if bounce_seat and bounce_seat.seat_num != target.seat_num:
+                    return DecisionEffect(
+                        pending_deaths=[bounce_seat.seat_num],
+                        add_reminders=[(bounce_seat.seat_num, "imp", "死亡", True)],
+                        notes=[
+                            f"镇长 {target.seat_num}号({target.name}) 触发替死，死亡已转移给 {bounce_seat.seat_num}号({bounce_seat.name})"
+                        ],
+                    )
             return DecisionEffect(
                 pending_deaths=[target.seat_num],
                 add_reminders=[(target.seat_num, "imp", "死亡", True)],
                 notes=[
-                    f"镇长 {target.seat_num}号({target.name}) 成为恶魔目标：说书人可将死亡转移给其他玩家（请在黎明名单修改）"
+                    f"镇长 {target.seat_num}号({target.name}) 成为恶魔目标：说书人可将死亡转移给其他玩家（请在确认时选择替死目标或在黎明名单修改）"
                 ],
             )
 

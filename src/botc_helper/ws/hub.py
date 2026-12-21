@@ -56,29 +56,43 @@ class ConnectionHub:
         return set(self._rooms.keys())
 
     async def send_state(
-        self, conn: ClientConnection, rt: RoomRuntime, script: ScriptDefinition
+        self,
+        conn: ClientConnection,
+        rt: RoomRuntime,
+        script: ScriptDefinition,
+        catalog_roles: dict[str, Any] | None = None,
     ) -> bool:
         room = rt.room
         if conn.role == "st":
-            view = st_view(room, script)
+            view = st_view(
+                room,
+                script,
+                can_undo=len(rt.undo_stack) > 0,
+                catalog_roles=catalog_roles,
+            )
         elif conn.role == "player" and conn.seat_num is not None:
             seat = next((s for s in room.seats if s.seat_num == conn.seat_num), None)
             if seat is None:
                 return False
-            view = player_view(room, seat, script)
+            view = player_view(room, seat, script, catalog_roles=catalog_roles)
         else:
-            view = board_view(room, script)
+            view = board_view(room, script, catalog_roles=catalog_roles)
         return await conn.send_json(
             {"type": "state", "version": room.version, "view": view}
         )
 
-    async def broadcast_room(self, rt: RoomRuntime, script: ScriptDefinition) -> None:
+    async def broadcast_room(
+        self,
+        rt: RoomRuntime,
+        script: ScriptDefinition,
+        catalog_roles: dict[str, Any] | None = None,
+    ) -> None:
         code = rt.room.code
         conns = list(self._rooms.get(code, set()))
         if not conns:
             return
         results = await asyncio.gather(
-            *(self.send_state(conn, rt, script) for conn in conns),
+            *(self.send_state(conn, rt, script, catalog_roles=catalog_roles) for conn in conns),
             return_exceptions=True,
         )
         for conn, res in zip(conns, results):

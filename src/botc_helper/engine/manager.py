@@ -9,8 +9,12 @@ from dataclasses import dataclass, field
 
 from botc_helper.config import Settings
 from botc_helper.models.room import Room, RoomSettings, Seat
-from botc_helper.models.script import ScriptDefinition
-from botc_helper.scripts.base import load_all_scripts
+from botc_helper.models.script import JinxDef, RoleDef, ScriptDefinition
+from botc_helper.scripts.base import (
+    load_all_scripts,
+    load_catalog_jinxes,
+    load_catalog_roles,
+)
 from botc_helper.storage import StorageBackend, create_storage
 
 ROOM_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -40,6 +44,7 @@ class RoomRuntime:
     room: Room
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: list[asyncio.Task[None]] = field(default_factory=list)
+    undo_stack: list[str] = field(default_factory=list)
 
     def cancel_tasks(self) -> None:
         for task in self.tasks:
@@ -54,14 +59,22 @@ class RoomManager:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.storage: StorageBackend = create_storage(settings)
+        self.catalog_roles: dict[str, RoleDef] = load_catalog_roles(settings.catalog_dir)
+        self.catalog_jinxes: list[JinxDef] = load_catalog_jinxes(settings.catalog_dir)
         self.scripts: dict[str, ScriptDefinition] = load_all_scripts(
-            settings.scripts_dir, settings.custom_scripts_dir
+            settings.scripts_dir,
+            settings.custom_scripts_dir,
+            settings.catalog_dir,
         )
         self._rooms: dict[str, RoomRuntime] = {}
 
     def reload_scripts(self) -> None:
+        self.catalog_roles = load_catalog_roles(self.settings.catalog_dir)
+        self.catalog_jinxes = load_catalog_jinxes(self.settings.catalog_dir)
         self.scripts = load_all_scripts(
-            self.settings.scripts_dir, self.settings.custom_scripts_dir
+            self.settings.scripts_dir,
+            self.settings.custom_scripts_dir,
+            self.settings.catalog_dir,
         )
 
     def get_script(self, script_id: str) -> ScriptDefinition:

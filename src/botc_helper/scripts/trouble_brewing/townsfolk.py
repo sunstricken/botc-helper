@@ -67,9 +67,9 @@ def _pair_info_suggestion(
         }
         wrong_role = _pick_wrong_role(ctx, exclude, team=target_team)
         false_text = _format_pair(wrong_pair[0], wrong_role.name, wrong_pair[1])
-        if target_team == "outsider" and true_matches:
-            # Librarian false text can also claim 0 outsiders or wrong outsider
-            pass
+        if target_team == "outsider" and true_matches and empty_text and ctx.rng.random() < 0.4:
+            # Librarian false text can claim 0 outsiders
+            false_text = empty_text
     else:
         false_text = empty_text or "无法给出有效配对。"
 
@@ -340,6 +340,10 @@ class MonkHandler(RoleHandler):
 
         if not choices:
             return DecisionEffect()
+        if ctx.is_impaired(seat):
+            return DecisionEffect(
+                notes=[f"僧侣 {seat.seat_num}号({seat.name}) 处于醉酒/中毒状态，今晚保护无效"]
+            )
         target_sn = choices[0]
         return DecisionEffect(
             add_reminders=[(target_sn, "monk", "被保护", True)],

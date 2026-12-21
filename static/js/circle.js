@@ -12,12 +12,13 @@ export function getTokenSizeClass(count, compact = false) {
   return "tok-xs";
 }
 
-export function computeCirclePositions(count, rx = 41, ry = 40) {
+export function computeCirclePositions(count, rx = 41, ry = 40, rotationDeg = 0) {
   if (count <= 0) return [];
   const positions = [];
+  const rotRad = (rotationDeg * Math.PI) / 180;
   for (let i = 0; i < count; i++) {
-    // Start at 12 o'clock (-90 deg), go clockwise
-    const angleRad = -Math.PI / 2 + (2 * Math.PI * i) / count;
+    // Start at 12 o'clock (-90 deg) + optional rotation offset, go clockwise
+    const angleRad = -Math.PI / 2 + rotRad + (2 * Math.PI * i) / count;
     const leftPct = 50 + rx * Math.cos(angleRad);
     const topPct = 50 + ry * Math.sin(angleRad);
     const angleDeg = (angleRad * 180) / Math.PI;
@@ -33,6 +34,7 @@ export function renderTownSquareRing({
   centerHtml = "",
   compact = false,
   className = "",
+  rotationDeg = 0,
 }) {
   if (!container) return;
   const list = Array.isArray(seats) ? seats : [];
@@ -42,7 +44,7 @@ export function renderTownSquareRing({
   // Slightly widen radius when crowded so tokens never overlap
   const rx = count >= 13 ? 43 : count >= 9 ? 41.5 : 39.5;
   const ry = count >= 13 ? 43 : count >= 9 ? 41.5 : 39.5;
-  const positions = computeCirclePositions(count, rx, ry);
+  const positions = computeCirclePositions(count, rx, ry, rotationDeg);
 
   const seatsHtml = list
     .map((seat, idx) => {

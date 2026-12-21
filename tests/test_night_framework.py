@@ -194,3 +194,32 @@ def test_delayed_dummy_tasks_cancelled_on_dawn(tmp_path: Path):
         _st_act(c, code, st_token, "start_dawn")
         pv2_dawn = _player_state(c, code, players[1]["player_token"])
         assert pv2_dawn["me"]["current_choose"] is None
+
+
+def test_reroll_suggestion_and_undo(client: TestClient):
+    # Undo on a brand-new room (empty stack) returns 400
+    fresh = client.post("/api/v1/rooms", json={"script_id": "trouble_brewing"}).json()
+    bad_undo = client.post(
+        f"/api/v1/rooms/{fresh['code']}/actions",
+        headers={"X-ST-Token": fresh["st_token"]},
+        json={"action": "undo"},
+    )
+    assert bad_undo.status_code == 400
+
+    roles = ["washerwoman", "empath", "soldier", "poisoner", "imp"]
+    code, st_token, _ = _setup_game(client, roles)
+
+    _st_act(client, code, st_token, "start_night")
+    _st_act(client, code, st_token, "confirm_choice", {"step_id": "poisoner:4", "choices": [1]})
+    _st_act(client, code, st_token, "send_info", {"step_id": "poisoner:4"})
+    _st_act(client, code, st_token, "confirm_choice", {"step_id": "washerwoman:1"})
+    st_before = _st_state(client, code, st_token)
+    assert st_before["night_step_state"]["suggestion"] is not None
+    _st_act(client, code, st_token, "reroll_suggestion", {"step_id": "washerwoman:1"})
+    st_after = _st_state(client, code, st_token)
+    assert st_after["night_step_state"]["suggestion"]["text"] != ""
+
+    # Undo restores previous step state
+    _st_act(client, code, st_token, "undo")
+    st_undone = _st_state(client, code, st_token)
+    assert st_undone["night_step_state"].get("confirmed") is not True

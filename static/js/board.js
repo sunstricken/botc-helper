@@ -15,6 +15,21 @@ import { roleIcon, uiIcon } from "./icons.js";
 const code = window.BOTC.code;
 let latestView = null;
 let qrManualState = null; // null = auto (show in lobby, hide once started)
+let bTimerHandle = null;
+
+function updateBoardTimer() {
+  const el = document.getElementById("b-timer-bar");
+  if (!el || !latestView || !latestView.timer_ends_at) {
+    if (el) el.classList.add("hidden");
+    return;
+  }
+  const diff = Math.max(0, Math.ceil(latestView.timer_ends_at - Date.now() / 1000));
+  const m = String(Math.floor(diff / 60)).padStart(2, "0");
+  const s = String(diff % 60).padStart(2, "0");
+  el.classList.remove("hidden");
+  el.innerHTML = `${uiIcon("clock", 16)} ${escapeHtml(latestView.timer_label || "讨论倒计时")} · ${diff > 0 ? `${m}:${s}` : "时间到！"}`;
+}
+bTimerHandle = setInterval(updateBoardTimer, 1000);
 
 document.getElementById("b-qr-toggle").innerHTML = uiIcon("qr", 18);
 document.getElementById("b-reveal-close").innerHTML = uiIcon("close", 18);
@@ -76,6 +91,10 @@ function renderCenter(view) {
     lines.push(`昨晚死亡：${view.dawn_deaths.map((n) => `${n}号`).join("、")}`);
   } else if (view.phase === "day") {
     lines.push("昨晚是平安夜");
+  }
+  if (view.active_exile && view.active_exile.open) {
+    const ex = view.active_exile;
+    lines.push(`流放投票：#${ex.target_seat}（${(ex.yes_seats || []).length}/${ex.threshold}）`);
   }
   if (view.active_nomination && view.active_nomination.open) {
     const nom = view.active_nomination;
@@ -141,7 +160,11 @@ function render(view) {
   document.getElementById("b-code-chip").textContent = view.code;
   document.getElementById("b-qr-code").textContent = view.code;
   document.getElementById("b-script").textContent = `${view.script?.name || ""}`;
-  document.getElementById("b-sub").textContent = `${view.seats.length} 人 · 公共广场（无剧透）`;
+  const specials = [...(view.fabled || []), ...(view.loric || [])];
+  const spText = specials.length ? ` · ${specials.map((x) => x.name).join("/")}` : "";
+  document.getElementById("b-sub").textContent = view.reveal
+    ? `${view.seats.length} 人 · 终局公开魔典${spText}`
+    : `${view.seats.length} 人 · 公共广场（无剧透）${spText}`;
 
   const phaseEl = document.getElementById("b-phase");
   phaseEl.textContent = phaseLabel(view.phase, view.day_num, view.night_num);
@@ -165,14 +188,20 @@ function render(view) {
     centerHtml: renderCenter(view),
     renderToken: (s) => {
       const rs = revealMap.get(s.seat_num);
-      const teamCls = rs ? `team-${rs.team}` : "team-public";
+      const teamCls = rs ? `team-${rs.team}` : s.is_traveller ? "team-traveller" : "team-public";
       const deadCls = s.alive ? "" : "is-dead";
       const blockCls = view.on_the_block_seat === s.seat_num ? "is-on-block" : "";
       const voteCls = yesSet.has(s.seat_num) ? "is-vote-yes" : "";
       const innerIcon = rs
         ? roleIcon(rs.role_id, rs.team, 24)
+        : s.is_traveller
+        ? roleIcon(s.traveller_role_id, "traveller", 22)
         : `<span class="token-seat-num" style="font-size:18px;">${s.seat_num}</span>`;
-      const roleTag = rs ? `<span class="token-role-name">${escapeHtml(rs.role_name)}</span>` : "";
+      const roleTag = rs
+        ? `<span class="token-role-name">${escapeHtml(rs.role_name)}</span>`
+        : s.is_traveller && s.traveller_role_name
+        ? `<span class="token-role-name" style="color:#e9d5ff;">${escapeHtml(s.traveller_role_name)}</span>`
+        : "";
       const shroud = s.alive ? "" : `<div class="token-shroud">${uiIcon("shroud", 22)}</div>`;
       const ghost = s.alive
         ? ""
@@ -197,6 +226,25 @@ function render(view) {
   });
 
   renderRevealSheet(view);
+  updateBoardTimer();
+
+  const histBox = document.getElementById("b-nom-history");
+  const hist = view.day_nominations_history || [];
+  if (view.phase === "day" && hist.length > 0) {
+    histBox.classList.remove("hidden");
+    histBox.innerHTML = `
+      <div class="row" style="gap:8px; justify-content:center; flex-wrap:wrap;">
+        <strong style="font-size:12px; color:var(--gold);">今日提名：</strong>
+        ${hist
+          .map(
+            (h) => `<span class="badge ${h.passed ? "evil" : ""}">${h.nominator}→${h.nominee}（${h.yes_count}/${h.threshold}${h.passed ? "·上台" : h.tied ? "·平票" : ""}）</span>`
+          )
+          .join("")}
+      </div>
+    `;
+  } else {
+    histBox.classList.add("hidden");
+  }
 }
 
 createRoomSocket({

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>公共大屏 - 血染钟楼</title>
-  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <link rel="stylesheet" href="__BASE__/static/css/app.css?v=__ASSET_VER__" />
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
@@ -25,8 +25,10 @@
       </div>
     </div>
 
-    <div class="board-stage">
+    <div class="board-stage" style="flex-direction:column; gap:12px;">
+      <div id="b-timer-bar" class="badge gold hidden" style="font-size:16px; padding:6px 16px;"></div>
       <div id="b-ring" style="width:100%;"></div>
+      <div id="b-nom-history" class="card hidden" style="max-width:720px; width:100%; padding:10px 14px;"></div>
     </div>
 
     <!-- 大厅默认显示的右下角浮动扫码卡（开局后自动收起） -->
@@ -43,12 +45,12 @@
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <h3 id="b-reveal-title">终局揭晓</h3>
-        <button type="button" id="b-reveal-close" class="icon-btn"></button>
+        <button type="button" id="b-reveal-close" class="icon-btn" aria-label="关闭"></button>
       </div>
       <div class="sheet-body" id="b-reveal-body"></div>
     </div>
   </div>
 
-  <script type="module" src="__BASE__/static/js/board.js"></script>
+  <script type="module" src="__BASE__/static/js/board.js?v=__ASSET_VER__"></script>
 </body>
 </html>

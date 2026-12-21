@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>玩家端 - 血染钟楼</title>
-  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <link rel="stylesheet" href="__BASE__/static/css/app.css?v=__ASSET_VER__" />
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
@@ -12,6 +12,7 @@
     <div class="header-left">
       <span class="room-chip mono" id="p-code-chip">__ROOM_CODE__</span>
       <span id="p-seat-title" class="muted" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">未入座</span>
+      <button type="button" id="p-rename-btn" class="ghost sm hidden" title="修改昵称" style="padding:2px 6px; font-size:11px;">改名</button>
     </div>
     <div class="header-right">
       <span class="phase-chip" id="p-phase">--</span>
@@ -28,16 +29,22 @@
         <div class="muted" id="p-join-meta">正在读取房间信息...</div>
       </div>
       <form id="p-join-form">
+        <div id="p-seat-field" class="field hidden">
+          <label for="p-seat-select">选择座位（可选）</label>
+          <select id="p-seat-select"></select>
+        </div>
         <div class="field">
           <label for="p-name">你的昵称（方便大家认出你）</label>
           <input id="p-name" type="text" maxlength="24" placeholder="例如：张三" required />
         </div>
-        <button type="submit" class="primary lg" style="width:100%;">入座并加入房间</button>
+        <button type="submit" id="p-join-submit" class="primary lg" style="width:100%;">入座并加入房间</button>
+        <a id="p-back-home" class="hidden" style="display:block; text-align:center; margin-top:10px; color:var(--gold); font-size:13px; text-decoration:none;">← 返回首页</a>
       </form>
     </div>
 
     <!-- 已入座主界面 -->
     <div id="p-main" class="hidden">
+      <div id="p-timer-banner" class="alert-bar gold hidden" style="margin-bottom:10px; justify-content:center;"></div>
       <!-- Tab 1: 身份 / 夜晚幕布 -->
       <section id="tab-home" class="stack">
         <!-- 夜晚沉浸幕布 -->
@@ -53,6 +60,8 @@
 
         <!-- 白天/准备/终局内容 -->
         <div id="p-day-home" class="stack">
+          <div id="p-day-info" class="card card-gold hidden"></div>
+          <div id="p-exile-card" class="card card-gold hidden"></div>
           <div id="p-vote-card" class="card card-gold hidden"></div>
 
           <div id="p-dawn-banner" class="alert-bar hidden"></div>
@@ -95,7 +104,9 @@
       </section>
 
       <!-- Tab 2: 广场 -->
-      <section id="tab-square" class="hidden">
+      <section id="tab-square" class="hidden stack">
+        <div id="p-sq-exile-card" class="card card-gold hidden"></div>
+        <div id="p-sq-vote-card" class="card card-gold hidden"></div>
         <div class="card card-gold" style="padding:12px;">
           <div class="space-between" style="margin-bottom:8px;">
             <strong>城镇广场</strong>
@@ -104,10 +115,16 @@
           <div id="p-sq-ring"></div>
           <div id="p-sq-list" class="hidden"></div>
         </div>
+        <div id="p-sq-history" class="card hidden"></div>
       </section>
 
       <!-- Tab 3: 剧本速查 -->
       <section id="tab-script" class="hidden">
+        <div class="segmented" style="margin-bottom:8px;" id="p-script-view">
+          <button type="button" class="seg-btn active" data-sview="roles">角色图鉴</button>
+          <button type="button" class="seg-btn" data-sview="first">首夜顺序</button>
+          <button type="button" class="seg-btn" data-sview="other">他夜顺序</button>
+        </div>
         <div class="segmented" style="margin-bottom:10px;" id="p-script-filter">
           <button type="button" class="seg-btn active" data-team="all">全部</button>
           <button type="button" class="seg-btn" data-team="townsfolk">镇民</button>
@@ -122,8 +139,11 @@
       <section id="tab-notes" class="hidden">
         <div class="card">
           <div class="space-between" style="margin-bottom:8px;">
-            <strong>本地座位笔记</strong>
-            <span class="muted" style="font-size:11px;">仅保存在本机</span>
+            <div>
+              <strong>本地座位笔记</strong>
+              <span class="muted" style="font-size:11px; margin-left:6px;">仅保存在本机</span>
+            </div>
+            <button type="button" id="p-notes-clear" class="ghost sm" style="font-size:12px;">清空</button>
           </div>
           <div id="p-notes-list" class="stack"></div>
         </div>
@@ -151,6 +171,6 @@
     </button>
   </nav>
 
-  <script type="module" src="__BASE__/static/js/play.js"></script>
+  <script type="module" src="__BASE__/static/js/play.js?v=__ASSET_VER__"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 import uuid
 from dataclasses import asdict, dataclass
@@ -11,7 +12,7 @@ from botc_helper.engine import night as night_engine
 from botc_helper.engine import setup as setup_engine
 from botc_helper.engine.manager import RoomManager, RoomRuntime
 from botc_helper.engine.rules import check_win_suggestion
-from botc_helper.models.room import LogEntry, Reminder, Seat
+from botc_helper.models.room import LogEntry, Reminder, Room, Seat
 
 if TYPE_CHECKING:
     from botc_helper.ws.hub import ConnectionHub
@@ -33,7 +34,9 @@ def _round_label(rt: RoomRuntime) -> str:
     room = rt.room
     if room.phase == "night":
         return f"第 {room.night_num} 夜"
-    if room.phase in ("dawn", "day"):
+    if room.phase == "dawn":
+        return f"第 {max(room.night_num, room.day_num + 1)} 天·黎明"
+    if room.phase == "day":
         return f"第 {room.day_num} 天"
     if room.phase == "ended":
         return "终局"
@@ -89,9 +92,21 @@ async def dispatch(
     data = payload or {}
     kicked_seat: int | None = None
 
+    NO_UNDO_ACTIONS = {
+        "undo",
+        "rename",
+        "update_settings",
+        "push_choose",
+        "reroll_suggestion",
+        "set_timer",
+    }
+
     async with rt.lock:
         room = rt.room
         script = manager.get_script(room.settings.script_id)
+        undo_snapshot: str | None = None
+        if actor.role == "st" and action not in NO_UNDO_ACTIONS:
+            undo_snapshot = room.model_dump_json()
 
         # Player-allowed actions
         if action == "rename":
@@ -186,6 +201,22 @@ async def dispatch(
             except ValueError as exc:
                 raise CommandError(str(exc)) from exc
 
+        elif action == "cast_exile_vote":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以参与流放投票")
+            seat_num = actor.seat_num if actor.role == "player" else int(data.get("seat_num", 0))
+            vote_val = bool(data.get("vote", False))
+            try:
+                all_voted, yes_seats = day_engine.cast_exile_vote(
+                    room, seat_num or 0, vote_val
+                )
+                if all_voted:
+                    passed, alerts = day_engine.finalize_exile(room, yes_seats)
+                    for al in alerts:
+                        _add_log(rt, al, visibility="public")
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+
         elif actor.role != "st":
             raise CommandError("只有说书人可执行此操作")
 
@@ -193,12 +224,120 @@ async def dispatch(
         elif action == "add_seat":
             if room.phase != "lobby":
                 raise CommandError("只有准备大厅可以新增座位")
-            if len(room.seats) >= 15:
-                raise CommandError("最多支持 15 名玩家")
+            std_count = len([s for s in room.seats if not s.is_traveller])
+            if std_count >= 15:
+                raise CommandError("最多支持 15 名标准玩家（更多请添加旅行者）")
             name = str(data.get("name", "")).strip() or f"玩家{len(room.seats) + 1}"
             seat = Seat(seat_num=len(room.seats) + 1, name=name[:24], bound=False)
             room.seats.append(seat)
             _add_log(rt, f"说书人新增空座：{seat.seat_num}号({seat.name})")
+
+        elif action == "add_traveller":
+            if room.phase == "ended":
+                raise CommandError("游戏已结束，不可添加旅行者")
+            if len(room.seats) >= 20:
+                raise CommandError("总人数已达上限（20 人）")
+            role_id = str(data.get("role_id") or "").strip()
+            t_role = manager.catalog_roles.get(role_id)
+            if not t_role or t_role.team != "traveller":
+                raise CommandError(f"无效的旅行者角色: {role_id}")
+            raw_align = data.get("alignment") or "good"
+            if raw_align not in ("good", "evil"):
+                raise CommandError("旅行者阵营必须为 good 或 evil")
+            name = str(data.get("name") or "").strip() or f"旅行者{len(room.seats) + 1}"
+            seat = Seat(
+                seat_num=len(room.seats) + 1,
+                name=name[:24],
+                bound=False,
+                role_id=role_id,
+                original_role_id=role_id,
+                alignment=raw_align,
+                is_traveller=True,
+                alive=True,
+            )
+            room.seats.append(seat)
+            _add_log(rt, f"旅行者入场：{seat.seat_num}号({seat.name})，角色「{t_role.name}」", visibility="public")
+            _add_log(rt, f"旅行者 {seat.seat_num}号 阵营为：{'邪恶' if raw_align == 'evil' else '善良'}")
+
+        elif action == "remove_traveller":
+            if room.phase == "ended":
+                raise CommandError("游戏已结束，不可移除旅行者")
+            seat_num = int(data.get("seat_num", 0))
+            seat = _find_seat(rt, seat_num)
+            if not seat.is_traveller:
+                raise CommandError("该座位不是旅行者")
+            room.seats = [s for s in room.seats if s.seat_num != seat_num]
+            for idx, s in enumerate(room.seats, start=1):
+                s.seat_num = idx
+            kicked_seat = seat_num
+            _add_log(rt, f"旅行者 {seat_num}号({seat.name}) 离场", visibility="public")
+
+        elif action == "set_alignment":
+            seat_num = int(data.get("seat_num", 0))
+            raw_align = data.get("alignment")
+            if raw_align not in (None, "", "good", "evil"):
+                raise CommandError("阵营必须为 good、evil 或空（自动）")
+            seat = _find_seat(rt, seat_num)
+            seat.alignment = None if raw_align in (None, "") else raw_align
+            label = "自动" if seat.alignment is None else ("邪恶" if seat.alignment == "evil" else "善良")
+            _add_log(rt, f"设置 {seat.seat_num}号({seat.name}) 阵营覆盖为：{label}")
+
+        elif action == "toggle_fabled":
+            role_id = str(data.get("role_id") or "").strip()
+            r_def = manager.catalog_roles.get(role_id)
+            if not r_def or r_def.team not in ("fabled", "loric"):
+                raise CommandError(f"无效的传奇/奇遇角色: {role_id}")
+            enabled = bool(data.get("enabled", True))
+            target_list = room.fabled_ids if r_def.team == "fabled" else room.loric_ids
+            if enabled and role_id not in target_list:
+                target_list.append(role_id)
+            elif not enabled and role_id in target_list:
+                target_list.remove(role_id)
+            room.setup_warnings = setup_engine.validate_setup(room, script)
+            _add_log(rt, f"{'启用' if enabled else '移除'}{('传奇角色' if r_def.team == 'fabled' else '奇遇角色')}「{r_def.name}」", visibility="public")
+
+        elif action == "ferryman_restore_ghosts":
+            restored = 0
+            for s in room.seats:
+                if not s.alive and s.ghost_vote_used:
+                    s.ghost_vote_used = False
+                    restored += 1
+            _add_log(rt, f"摆渡人生效：已为 {restored} 名死亡玩家恢复幽灵票", visibility="public")
+
+        elif action == "start_exile":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以发起流放投票")
+            target_sn = int(data.get("seat_num", 0))
+            try:
+                alerts = day_engine.start_exile(room, target_sn)
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            for al in alerts:
+                _add_log(rt, al, visibility="public")
+
+        elif action == "record_exile_vote":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以结算流放投票")
+            yes_seats = [int(x) for x in data.get("yes_seats", [])]
+            try:
+                _, alerts = day_engine.finalize_exile(room, yes_seats)
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            for al in alerts:
+                _add_log(rt, al, visibility="public")
+
+        elif action == "close_exile":
+            if room.phase != "day":
+                raise CommandError("只有在白天可以结束流放投票")
+            if not room.active_exile:
+                raise CommandError("当前没有进行中的流放投票")
+            yes_seats = [int(x) for x in room.active_exile.get("yes_seats", [])]
+            try:
+                _, alerts = day_engine.finalize_exile(room, yes_seats)
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            for al in alerts:
+                _add_log(rt, al, visibility="public")
 
         elif action == "remove_seat":
             if room.phase != "lobby":
@@ -257,15 +396,16 @@ async def dispatch(
             _add_log(rt, "说书人执行了随机配牌")
 
         elif action == "set_role":
-            if room.phase not in ("lobby", "setup"):
-                raise CommandError("仅大厅或发牌阶段可调整角色")
+            if room.phase == "ended":
+                raise CommandError("游戏已结束，不可修改角色")
             seat_num = int(data.get("seat_num", 0))
             role_id = data.get("role_id") or None
             seat = _find_seat(rt, seat_num)
             if role_id is not None and not script.get_role(role_id):
                 raise CommandError(f"剧本中不存在角色: {role_id}")
             seat.role_id = role_id
-            seat.original_role_id = role_id
+            if room.phase in ("lobby", "setup") or not seat.original_role_id:
+                seat.original_role_id = role_id
             if role_id == "drunk":
                 if not seat.apparent_role_id:
                     in_play = {s.role_id for s in room.seats if s.role_id}
@@ -277,6 +417,8 @@ async def dispatch(
             else:
                 seat.apparent_role_id = None
             room.setup_warnings = setup_engine.validate_setup(room, script)
+            if room.phase == "night":
+                night_engine.build_night_queue(room, script)
             role_obj = script.get_role(role_id) if role_id else None
             _add_log(
                 rt,
@@ -284,8 +426,8 @@ async def dispatch(
             )
 
         elif action == "set_drunk_fake":
-            if room.phase not in ("lobby", "setup"):
-                raise CommandError("仅大厅或发牌阶段可设置酒鬼伪装")
+            if room.phase == "ended":
+                raise CommandError("游戏已结束，不可修改酒鬼伪装")
             seat_num = int(data.get("seat_num", 0))
             apparent_id = str(data.get("apparent_role_id", "")).strip()
             seat = _find_seat(rt, seat_num)
@@ -296,6 +438,8 @@ async def dispatch(
                 raise CommandError("酒鬼伪装必须是当前剧本中的镇民角色")
             seat.apparent_role_id = apparent_id
             room.setup_warnings = setup_engine.validate_setup(room, script)
+            if room.phase == "night":
+                night_engine.build_night_queue(room, script)
             _add_log(rt, f"设置酒鬼 {seat.seat_num}号 以为的角色为 {role_obj.name}")
 
         elif action == "set_bluffs":
@@ -334,15 +478,77 @@ async def dispatch(
                 room.settings.vote_mode = data["vote_mode"]
             if "reveal_on_end" in data:
                 room.settings.reveal_on_end = bool(data["reveal_on_end"])
+            if "uniform_night_cards" in data:
+                room.settings.uniform_night_cards = bool(data["uniform_night_cards"])
             _add_log(rt, "更新房间设置")
+
+        elif action == "undo":
+            if not rt.undo_stack:
+                raise CommandError("没有可撤销的历史操作")
+            online_map = {s.seat_num: s.online for s in room.seats}
+            prev_room = Room.model_validate_json(rt.undo_stack.pop())
+            for s in prev_room.seats:
+                if s.seat_num in online_map:
+                    s.online = online_map[s.seat_num]
+            prev_room.version = room.version + 1
+            prev_room.last_active = time.time()
+            rt.room = prev_room
+            room = prev_room
+            script = manager.get_script(room.settings.script_id)
+            undo_snapshot = None
+            await asyncio.to_thread(manager.storage.save_room, room)
+            await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+            return {"version": room.version, "phase": room.phase, "undone": True}
+
+        elif action == "reroll_suggestion":
+            if room.phase != "night":
+                raise CommandError("当前不是夜晚阶段")
+            step = _find_night_step(rt, data.get("step_id"))
+            if step["kind"] != "role":
+                raise CommandError("当前步骤不支持重掷建议")
+            seat = _find_seat(rt, int(step["seat_num"]))
+            choices = list(room.night_step_state.get("choices") or [])
+            if not choices and seat.current_choose and seat.current_choose.submitted:
+                choices = list(seat.current_choose.choices)
+            new_seed = random.SystemRandom().randint(1, 10**9)
+            sug = night_engine.compute_suggestion_for_step(
+                room, script, step, choices, seed=new_seed
+            )
+            room.night_step_state = {
+                **room.night_step_state,
+                "step_id": step["step_id"],
+                "choices": choices,
+                "suggestion": asdict(sug),
+            }
+
+        elif action == "set_timer":
+            raw_sec = data.get("seconds")
+            if raw_sec is None or int(raw_sec) <= 0:
+                room.timer_ends_at = None
+                room.timer_label = ""
+            else:
+                sec = min(3600, int(raw_sec))
+                label = str(data.get("label") or "讨论倒计时").strip()[:24] or "讨论倒计时"
+                room.timer_ends_at = time.time() + sec
+                room.timer_label = label
 
         elif action == "start_night":
             if room.phase not in ("setup", "day"):
                 raise CommandError("当前阶段无法入夜")
+            if room.phase == "day" and not data.get("force"):
+                dusk_win = check_win_suggestion(room, script, at_dusk=True)
+                if dusk_win is not None:
+                    room.win_suggestion = dusk_win
+                    room.version += 1
+                    room.last_active = time.time()
+                    await asyncio.to_thread(manager.storage.save_room, room)
+                    await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+                    return {"version": room.version, "phase": room.phase, "blocked_by_win": True}
             rt.cancel_tasks()
             for s in room.seats:
                 s.current_choose = None
                 night_engine.archive_seat_info(s)
+                s.reminders = [r for r in s.reminders if r.expires != "dusk"]
             room.night_num += 1
             room.phase = "night"
             room.night_killed_seats = []
@@ -390,7 +596,28 @@ async def dispatch(
             else:
                 choices = []
 
-            night_engine.apply_decision_for_step(room, script, step, choices)
+            if step.get("has_choice") and not choices and not data.get("allow_empty"):
+                raise CommandError("玩家尚未提交目标，请等待选人或在下方手动代选后再确认")
+
+            decision_choices = list(choices)
+            bounce_raw = data.get("bounce_target")
+            if (
+                step.get("role_id") == "imp"
+                and decision_choices
+                and bounce_raw is not None
+                and str(bounce_raw) != ""
+            ):
+                primary = _find_seat(rt, decision_choices[0])
+                bounce_sn = int(bounce_raw)
+                _find_seat(rt, bounce_sn)
+                if (
+                    primary.role_id == "mayor"
+                    and not any(r.label in ("中毒", "醉酒") for r in primary.reminders)
+                    and bounce_sn != primary.seat_num
+                ):
+                    decision_choices = [decision_choices[0], bounce_sn]
+
+            night_engine.apply_decision_for_step(room, script, step, decision_choices)
             sug = night_engine.compute_suggestion_for_step(room, script, step, choices)
             room.night_step_state = {
                 "step_id": step["step_id"],
@@ -403,7 +630,7 @@ async def dispatch(
             night_engine.build_night_queue(room, script)
             _add_log(
                 rt,
-                f"确认 {step['label']} 行动目标：{choices or '无'}",
+                f"确认 {step['label']} 行动目标：{decision_choices or '无'}",
             )
 
         elif action == "send_info":
@@ -443,9 +670,26 @@ async def dispatch(
 
                 extra: dict[str, Any] = {}
                 if sug_dict.get("grimoire_snapshot"):
-                    extra["grimoire"] = sug_dict["grimoire_snapshot"]
+                    false_txt = str(sug_dict.get("false_text") or "")
+                    true_txt = str(sug_dict.get("text") or "")
+                    if "include_grimoire" in data and data["include_grimoire"] is not None:
+                        attach_grim = bool(data["include_grimoire"])
+                    else:
+                        attach_grim = (
+                            not data.get("use_false")
+                            and (
+                                bool(sug_dict.get("reliable", True))
+                                or (bool(custom_text) and custom_text == true_txt)
+                            )
+                        )
+                    if custom_text and false_txt and custom_text == false_txt:
+                        attach_grim = False
+                    if attach_grim:
+                        extra["grimoire"] = sug_dict["grimoire_snapshot"]
 
                 night_engine.deliver_info_to_seat(room, seat, final_text, extra=extra)
+                if step.get("role_id") == "scarlet_woman":
+                    room.pending_sw_notify_seat = None
                 step["done"] = True
                 room.night_step_state = {}
                 night_engine.build_night_queue(room, script)
@@ -455,6 +699,8 @@ async def dispatch(
             if room.phase != "night":
                 raise CommandError("当前不是夜晚阶段")
             step = _find_night_step(rt, data.get("step_id"))
+            if step.get("role_id") == "scarlet_woman":
+                room.pending_sw_notify_seat = None
             step["done"] = True
             room.night_step_state = {}
             night_engine.build_night_queue(room, script)
@@ -527,6 +773,23 @@ async def dispatch(
                 if seat.alive:
                     seat.alive = False
                     died.append(sn)
+            # Clear dawn-expiring reminders and poison from any Poisoner who died tonight
+            dead_poisoners = {
+                sn
+                for sn in died
+                if _find_seat(rt, sn).role_id == "poisoner"
+            }
+            for s in room.seats:
+                s.reminders = [
+                    r
+                    for r in s.reminders
+                    if r.expires != "dawn"
+                    and not (
+                        r.role_id == "poisoner"
+                        and r.label == "中毒"
+                        and r.source_seat in dead_poisoners
+                    )
+                ]
             room.dawn_deaths = died
             room.pending_deaths = []
             room.pending_dawn_notes = []
@@ -539,8 +802,12 @@ async def dispatch(
             room.on_the_block_votes = 0
             room.tied_votes = 0
             room.active_nomination = None
+            room.active_exile = None
+            room.day_nominations_history = []
+            room.timer_ends_at = None
+            room.timer_label = ""
             room.day_alerts = []
-            room.win_suggestion = check_win_suggestion(room, script)
+            room.win_suggestion = check_win_suggestion(room, script, at_dusk=False)
             msg = (
                 f"天亮了，昨晚死亡：{'、'.join(f'{n}号' for n in died)}"
                 if died
@@ -553,9 +820,10 @@ async def dispatch(
                 raise CommandError("只有在白天可以发起提名")
             nominator = int(data.get("nominator", 0))
             nominee = int(data.get("nominee", 0))
+            force = bool(data.get("force", False))
             try:
                 warnings, alerts = day_engine.start_nomination(
-                    room, script, nominator, nominee
+                    room, script, nominator, nominee, force=force
                 )
             except ValueError as exc:
                 raise CommandError(str(exc)) from exc
@@ -674,6 +942,72 @@ async def dispatch(
                 f"设置 {seat.seat_num}号 幽灵票状态：{'已使用' if seat.ghost_vote_used else '可用'}",
             )
 
+        elif action == "send_private_card":
+            seat_num = int(data.get("seat_num", 0))
+            text = str(data.get("text", "")).strip()
+            if not text:
+                raise CommandError("提示卡内容不能为空")
+            seat = _find_seat(rt, seat_num)
+            custom_label = str(data.get("round_label") or "").strip()
+            if custom_label:
+                label = custom_label
+            elif room.phase == "day":
+                label = f"第 {room.day_num} 天"
+            elif room.phase == "night":
+                label = f"第 {room.night_num} 夜"
+            else:
+                label = "说书人提示"
+            night_engine.deliver_info_to_seat(room, seat, text, round_label=label)
+            _add_log(rt, f"向 {seat.seat_num}号({seat.name}) 发送私密提示卡：{text}")
+
+        elif action == "reset_game":
+            rt.cancel_tasks()
+            for s in room.seats:
+                s.role_id = None
+                s.apparent_role_id = None
+                s.original_role_id = None
+                s.alignment = None
+                s.is_traveller = False
+                s.alive = True
+                s.ghost_vote_used = False
+                s.reminders = []
+                s.current_choose = None
+                s.current_info = None
+                s.info_history = []
+            room.phase = "lobby"
+            room.day_num = 0
+            room.night_num = 0
+            room.bluffs = []
+            room.red_herring_seat = None
+            room.setup_warnings = []
+            room.night_queue = []
+            room.night_cursor = 0
+            room.night_step_state = {}
+            room.pending_deaths = []
+            room.pending_dawn_notes = []
+            room.night_killed_seats = []
+            room.dawn_deaths = []
+            room.pending_sw_notify_seat = None
+            room.executed_today_seat = None
+            room.nominators_today = []
+            room.nominees_today = []
+            room.on_the_block_seat = None
+            room.on_the_block_votes = 0
+            room.tied_votes = 0
+            room.active_nomination = None
+            room.active_exile = None
+            room.day_nominations_history = []
+            room.timer_ends_at = None
+            room.timer_label = ""
+            room.day_alerts = []
+            room.winner = None
+            room.win_reason = ""
+            room.win_suggestion = None
+            room.logs = []
+            rt.undo_stack.clear()
+            undo_snapshot = None
+            _add_log(rt, "说书人重置了本房间，准备开始新一局", visibility="public")
+
         elif action == "end_game":
             winner = data.get("winner")
             if winner not in ("good", "evil"):
@@ -691,6 +1025,11 @@ async def dispatch(
         else:
             raise CommandError(f"未知或未启用的操作: {action}")
 
+        if undo_snapshot is not None:
+            rt.undo_stack.append(undo_snapshot)
+            if len(rt.undo_stack) > 10:
+                rt.undo_stack.pop(0)
+
         room.version += 1
         room.last_active = time.time()
         await asyncio.to_thread(manager.storage.save_room, room)
@@ -698,5 +1037,5 @@ async def dispatch(
     if kicked_seat is not None:
         await hub.disconnect_seat(room.code, kicked_seat)
 
-    await hub.broadcast_room(rt, script)
+    await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
     return {"version": room.version, "phase": room.phase}

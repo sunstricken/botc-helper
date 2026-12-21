@@ -59,6 +59,10 @@ const UI_PATHS = {
   arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
   arrowDown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
   send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+  undo: '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
+  rotate: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>',
 };
 
 const ROLE_PATHS = {
@@ -113,6 +117,9 @@ const TEAM_FALLBACK_PATHS = {
   outsider: '<path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7l3-7z"/>',
   minion: '<path d="M12 3l9 16H3L12 3z"/><path d="M12 9v5"/>',
   demon: '<path d="M5 5l4 4 3-5 3 5 4-4v8a7 7 0 0 1-14 0V5z"/>',
+  traveller: '<circle cx="12" cy="12" r="9"/><polygon points="10 14 14 10 12 6 10 14"/>',
+  fabled: '<path d="M12 2l2.6 6.2L21 9l-5 4.2L17.6 20 12 16.6 6.4 20 8 13.2 3 9l6.4-.8L12 2z"/>',
+  loric: '<path d="M4 20h16M7 20V10l5-6 5 6v10"/><circle cx="12" cy="12" r="2"/>',
 };
 
 export function uiIcon(name, size = 18, className = "") {

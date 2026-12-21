@@ -23,6 +23,7 @@ RUN if [ -n "$UV_INDEX_URL" ]; then \
 COPY src ./src
 COPY static ./static
 COPY data/scripts ./data/scripts
+COPY data/catalog ./data/catalog
 
 RUN if [ -n "$UV_INDEX_URL" ]; then \
       uv sync --frozen --no-dev --default-index "$UV_INDEX_URL"; \

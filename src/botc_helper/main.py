@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
@@ -45,14 +47,39 @@ class ActionRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-def _render_html(settings: Settings, filename: str, room_code: str = "") -> HTMLResponse:
+def _compute_asset_version(static_dir: Path) -> str:
+    """Compute a short deterministic hash over all CSS/JS static assets."""
+    digest = hashlib.sha256()
+    if static_dir.exists():
+        files = sorted(
+            p
+            for p in static_dir.rglob("*")
+            if p.is_file() and p.suffix in (".css", ".js")
+        )
+        for p in files:
+            rel = p.relative_to(static_dir).as_posix()
+            digest.update(rel.encode("utf-8"))
+            digest.update(p.read_bytes())
+    return digest.hexdigest()[:10]
+
+
+def _render_html(
+    settings: Settings,
+    filename: str,
+    room_code: str = "",
+    asset_version: str = "dev",
+) -> HTMLResponse:
     path = settings.static_dir / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"页面不存在: {filename}")
     html = path.read_text(encoding="utf-8")
     html = html.replace("__BASE__", settings.app_root_path)
     html = html.replace("__ROOM_CODE__", room_code)
-    return HTMLResponse(content=html)
+    html = html.replace("__ASSET_VER__", asset_version)
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-cache, must-revalidate"},
+    )
 
 
 async def _ttl_sweeper(manager: RoomManager, hub: ConnectionHub) -> None:
@@ -92,7 +119,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.hub = hub
 
     cfg.static_dir.mkdir(parents=True, exist_ok=True)
+    asset_version = _compute_asset_version(cfg.static_dir)
+
+    @app.get("/static/js/{filename}")
+    async def serve_versioned_js(filename: str) -> Response:
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+\.js", filename):
+            raise HTTPException(status_code=404, detail="JS 文件不存在")
+        js_path = cfg.static_dir / "js" / filename
+        if not js_path.exists() or not js_path.is_file():
+            raise HTTPException(status_code=404, detail="JS 文件不存在")
+        content = js_path.read_text(encoding="utf-8")
+        rewritten = re.sub(
+            r'(from\s+["\']\./[a-zA-Z0-9_.-]+\.js)(["\'])',
+            rf"\1?v={asset_version}\2",
+            content,
+        )
+        return Response(
+            content=rewritten,
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "no-cache, must-revalidate"},
+        )
+
     app.mount("/static", StaticFiles(directory=str(cfg.static_dir)), name="static")
+
+    @app.middleware("http")
+    async def _static_no_cache_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
 
     def _require_room(code: str) -> RoomRuntime:
         rt = manager.get_room(code)
@@ -106,29 +161,73 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def page_portal() -> HTMLResponse:
-        return _render_html(cfg, "portal.html")
+        return _render_html(cfg, "portal.html", asset_version=asset_version)
 
     @app.get("/r/{code}/st", response_class=HTMLResponse)
     async def page_st(code: str) -> HTMLResponse:
-        return _render_html(cfg, "st.html", room_code=code.strip().upper())
+        return _render_html(cfg, "st.html", room_code=code.strip().upper(), asset_version=asset_version)
 
     @app.get("/r/{code}/play", response_class=HTMLResponse)
     async def page_play(code: str) -> HTMLResponse:
-        return _render_html(cfg, "play.html", room_code=code.strip().upper())
+        return _render_html(cfg, "play.html", room_code=code.strip().upper(), asset_version=asset_version)
 
     @app.get("/r/{code}/board", response_class=HTMLResponse)
     async def page_board(code: str) -> HTMLResponse:
-        return _render_html(cfg, "board.html", room_code=code.strip().upper())
+        return _render_html(cfg, "board.html", room_code=code.strip().upper(), asset_version=asset_version)
+
+    @app.get("/api/v1/catalog")
+    async def get_catalog() -> dict[str, Any]:
+        return {
+            "travellers": [
+                r.model_dump()
+                for r in manager.catalog_roles.values()
+                if r.team == "traveller"
+            ],
+            "fabled": [
+                r.model_dump()
+                for r in manager.catalog_roles.values()
+                if r.team == "fabled"
+            ],
+            "loric": [
+                r.model_dump()
+                for r in manager.catalog_roles.values()
+                if r.team == "loric"
+            ],
+        }
 
     @app.get("/api/v1/scripts")
     async def list_scripts() -> dict[str, Any]:
         manager.reload_scripts()
         return {
             "scripts": [
-                {"id": s.id, "name": s.name, "role_count": len(s.roles)}
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "role_count": len(s.roles),
+                    "builtin": s.builtin,
+                    "jinx_count": len(s.jinxes),
+                }
                 for s in manager.scripts.values()
             ]
         }
+
+    @app.delete("/api/v1/scripts/{script_id}")
+    async def delete_script(script_id: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[a-z0-9_-]{2,48}", script_id):
+            raise HTTPException(status_code=400, detail="无效的剧本 ID")
+        builtin_ids = (
+            {p.stem for p in cfg.scripts_dir.glob("*.json")}
+            if cfg.scripts_dir.exists()
+            else set()
+        )
+        if script_id in builtin_ids:
+            raise HTTPException(status_code=400, detail="内置剧本不可删除")
+        target = cfg.custom_scripts_dir / f"{script_id}.json"
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="未找到该自定义剧本")
+        target.unlink()
+        manager.reload_scripts()
+        return {"ok": True, "deleted": script_id}
 
     @app.post("/api/v1/scripts")
     async def upload_script(
@@ -162,13 +261,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sid in builtin_ids or sid == "trouble_brewing":
             raise HTTPException(status_code=400, detail="不能覆盖内置剧本")
 
-        role_library: dict[str, RoleDef] = {}
+        role_library: dict[str, RoleDef] = dict(manager.catalog_roles)
         for s in manager.scripts.values():
             for r in s.roles:
                 role_library[r.id] = r
 
         try:
-            script = parse_script_payload(payload, fallback_id=sid, role_library=role_library)
+            script = parse_script_payload(
+                payload,
+                fallback_id=sid,
+                role_library=role_library,
+                jinx_catalog=manager.catalog_jinxes,
+            )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"剧本校验失败: {exc}") from exc
 
@@ -176,7 +280,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         target = cfg.custom_scripts_dir / f"{script.id}.json"
         target.write_text(script.model_dump_json(indent=2), encoding="utf-8")
         manager.reload_scripts()
-        return {"id": script.id, "name": script.name, "role_count": len(script.roles)}
+        return {
+            "id": script.id,
+            "name": script.name,
+            "role_count": len(script.roles),
+            "jinx_count": len(script.jinxes),
+        }
 
     @app.get("/api/v1/rooms/{code}/log")
     async def export_log(
@@ -243,7 +352,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_room_public(code: str) -> dict[str, Any]:
         rt = _require_room(code)
         script = manager.get_script(rt.room.settings.script_id)
-        return board_view(rt.room, script)
+        return board_view(rt.room, script, catalog_roles=manager.catalog_roles)
 
     @app.post("/api/v1/rooms/{code}/join")
     async def join_room(
@@ -260,7 +369,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         script = manager.get_script(rt.room.settings.script_id)
-        await hub.broadcast_room(rt, script)
+        await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
         base = resolve_base_url(request, cfg)
         return {
             "code": rt.room.code,
@@ -301,13 +410,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if x_st_token is not None:
             if not manager.verify_st_token(rt.room, x_st_token):
                 raise HTTPException(status_code=401, detail="无效的说书人密钥")
-            return st_view(rt.room, script)
+            return st_view(
+                rt.room,
+                script,
+                can_undo=len(rt.undo_stack) > 0,
+                catalog_roles=manager.catalog_roles,
+            )
         if x_player_token is not None:
             seat = manager.find_seat_by_token(rt.room, x_player_token)
             if seat is None:
                 raise HTTPException(status_code=401, detail="无效的玩家会话")
-            return player_view(rt.room, seat, script)
-        return board_view(rt.room, script)
+            return player_view(rt.room, seat, script, catalog_roles=manager.catalog_roles)
+        return board_view(rt.room, script, catalog_roles=manager.catalog_roles)
 
     @app.post("/api/v1/rooms/{code}/actions")
     async def post_action(

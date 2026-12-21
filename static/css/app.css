@@ -210,6 +210,8 @@ button.icon-btn.active {
 .badge.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; }
 .badge.ok { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
 .badge.dead { background: rgba(100, 116, 139, 0.22); border-color: rgba(148, 163, 184, 0.25); color: #94a3b8; }
+.badge.traveller { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.5); color: #e9d5ff; }
+.badge.loric { background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.5); color: #a7f3d0; }
 
 .ws-dot {
   width: 8px;
@@ -450,6 +452,35 @@ details.clean-details[open] > summary { color: var(--gold); border-bottom: 1px s
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 175, 55, 0.35) transparent;
+}
+.recent-scroll::-webkit-scrollbar,
+.stepper::-webkit-scrollbar,
+.sheet-body::-webkit-scrollbar,
+.modal-panel::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.recent-scroll::-webkit-scrollbar-track,
+.stepper::-webkit-scrollbar-track,
+.sheet-body::-webkit-scrollbar-track,
+.modal-panel::-webkit-scrollbar-track,
+.table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+.recent-scroll::-webkit-scrollbar-thumb,
+.stepper::-webkit-scrollbar-thumb,
+.sheet-body::-webkit-scrollbar-thumb,
+.modal-panel::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.35);
+  border-radius: 999px;
+}
+.sheet-body, .modal-panel, .table-wrap {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 175, 55, 0.35) transparent;
 }
 .recent-pill {
   flex-shrink: 0;
@@ -623,6 +654,21 @@ details.clean-details[open] > summary { color: var(--gold); border-bottom: 1px s
   border-color: var(--demon);
   background: radial-gradient(circle at 32% 26%, #571219, #20090d);
   color: #fca5a5;
+}
+.token-disc.team-traveller {
+  border-color: #a855f7;
+  background: radial-gradient(circle at 32% 26%, #3b1d5a, #170d24);
+  color: #e9d5ff;
+}
+.token-disc.team-fabled {
+  border-color: var(--gold);
+  background: radial-gradient(circle at 32% 26%, #4a3b14, #1e1808);
+  color: #fef08a;
+}
+.token-disc.team-loric {
+  border-color: #10b981;
+  background: radial-gradient(circle at 32% 26%, #134032, #091d17);
+  color: #a7f3d0;
 }
 .token-disc.team-public {
   border-color: rgba(212, 175, 55, 0.55);
@@ -895,6 +941,8 @@ details.clean-details[open] > summary { color: var(--gold); border-bottom: 1px s
   overflow-x: auto;
   padding-bottom: 6px;
   margin-bottom: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 175, 55, 0.35) transparent;
 }
 .step-chip {
   flex-shrink: 0;
@@ -1365,3 +1413,39 @@ body.night .nav-item.active::before { background: #374151 !important; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { padding: 6px; border-bottom: 1px solid var(--border-subtle); text-align: left; }
 th { color: var(--muted); }
+
+/* 说书人防偷窥全屏遮罩 */
+.privacy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(6, 5, 10, 0.96);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  cursor: pointer;
+  color: var(--gold);
+  text-align: center;
+  padding: 24px;
+}
+
+.nom-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.nom-history-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+}

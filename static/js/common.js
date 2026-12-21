@@ -160,6 +160,9 @@ export function teamLabel(team) {
       outsider: "外来者",
       minion: "爪牙",
       demon: "恶魔",
+      traveller: "旅行者",
+      fabled: "传奇",
+      loric: "奇遇",
     }[team] || team || "未知"
   );
 }
@@ -167,6 +170,9 @@ export function teamLabel(team) {
 export function teamBadgeClass(team) {
   if (team === "townsfolk" || team === "outsider") return "good";
   if (team === "minion" || team === "demon") return "evil";
+  if (team === "traveller") return "traveller";
+  if (team === "fabled") return "gold";
+  if (team === "loric") return "loric";
   return "";
 }
 
@@ -179,7 +185,7 @@ export function phaseLabel(phase, dayNum, nightNum) {
     case "night":
       return `第 ${nightNum} 夜`;
     case "dawn":
-      return `第 ${dayNum} 天·黎明`;
+      return `第 ${Math.max(nightNum || 0, (dayNum || 0) + 1)} 天·黎明`;
     case "day":
       return `第 ${dayNum} 天`;
     case "ended":

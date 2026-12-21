@@ -34,7 +34,11 @@ def _mark_used_ability(seat: Seat, role_id: str) -> None:
 
 
 def start_nomination(
-    room: Room, script: ScriptDefinition, nominator_sn: int, nominee_sn: int
+    room: Room,
+    script: ScriptDefinition,
+    nominator_sn: int,
+    nominee_sn: int,
+    force: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Create a nomination and run Virgin trigger checks. Returns (warnings, alerts)."""
     nominator = _get_seat(room, nominator_sn)
@@ -44,17 +48,30 @@ def start_nomination(
     alerts: list[str] = []
 
     if not nominator.alive:
-        warnings.append(f"{nominator_sn}号({nominator.name}) 已死亡，按规则不可发起提名。")
+        warnings.append(f"{nominator_sn}号({nominator.name}) 已死亡，按规则不可发起提名")
     if nominator_sn in room.nominators_today:
-        warnings.append(f"{nominator_sn}号({nominator.name}) 今天已发起过提名。")
+        warnings.append(f"{nominator_sn}号({nominator.name}) 今天已发起过提名")
     if nominee_sn in room.nominees_today:
-        warnings.append(f"{nominee_sn}号({nominee.name}) 今天已被提名过。")
+        warnings.append(f"{nominee_sn}号({nominee.name}) 今天已被提名过")
 
-    room.nominators_today.append(nominator_sn)
-    room.nominees_today.append(nominee_sn)
+    if warnings and not force:
+        raise ValueError("；".join(w.rstrip("。") for w in warnings) + "。（如需破例请勾选强制提名）")
+
+    if nominator_sn not in room.nominators_today:
+        room.nominators_today.append(nominator_sn)
+    if nominee_sn not in room.nominees_today:
+        room.nominees_today.append(nominee_sn)
 
     alive_count = len([s for s in room.seats if s.alive])
     threshold = max(1, math.ceil(alive_count / 2))
+
+    # Clockwise voting order starting after nominee, ending with nominee
+    seat_nums = [s.seat_num for s in room.seats]
+    if nominee_sn in seat_nums:
+        n_idx = seat_nums.index(nominee_sn)
+        vote_order = seat_nums[n_idx + 1 :] + seat_nums[: n_idx + 1]
+    else:
+        vote_order = list(seat_nums)
 
     room.active_nomination = {
         "nominator": nominator_sn,
@@ -64,12 +81,13 @@ def start_nomination(
         "votes": {},
         "yes_seats": [],
         "voted_seats": [],
+        "vote_order": vote_order,
         "threshold": threshold,
         "passed": False,
     }
 
-    # Virgin check on first nomination
-    if nominee.role_id == "virgin":
+    # Virgin check on first nomination (must be alive)
+    if nominee.alive and nominee.role_id == "virgin":
         already_used = any(
             r.role_id == "virgin" and r.label == "已用技能" for r in nominee.reminders
         )
@@ -79,12 +97,15 @@ def start_nomination(
             if not ctx.is_impaired(nominee):
                 is_tf, can_misreg = ctx.registers_as(nominator, "townsfolk")
                 if is_tf:
+                    room.active_nomination["open"] = False
+                    room.active_nomination["closed"] = True
+                    room.active_nomination["virgin_triggered_seat"] = nominator_sn
                     alerts.append(
-                        f"贞洁者触发：{nominator_sn}号({nominator.name}) 是镇民，请立即处决 {nominator_sn}号！"
+                        f"贞洁者触发：{nominator_sn}号({nominator.name}) 是镇民，请立即处决 {nominator_sn}号并结束今日投票"
                     )
                 elif can_misreg:
                     alerts.append(
-                        f"贞洁者提示：{nominator_sn}号({nominator.name}) 是间谍，可被当作镇民触发处决！"
+                        f"贞洁者提示：{nominator_sn}号({nominator.name}) 是间谍，可被当作镇民触发处决"
                     )
 
     room.day_alerts = warnings + alerts
@@ -138,6 +159,22 @@ def finalize_nomination_tally(
     nom["open"] = False
     nom["closed"] = True
     nom["passed"] = passed
+    room.day_nominations_history.append(
+        {
+            "nominator": int(nom["nominator"]),
+            "nominee": nominee_sn,
+            "yes_seats": list(unique_yes),
+            "yes_count": count,
+            "threshold": threshold,
+            "passed": passed,
+            "tied": bool(
+                count >= threshold
+                and not passed
+                and room.on_the_block_seat is None
+                and room.tied_votes == count
+            ),
+        }
+    )
     room.day_alerts = alerts
     return passed, alerts
 
@@ -171,9 +208,27 @@ def cast_phone_vote(
 def handle_death_triggers(
     room: Room, script: ScriptDefinition, dead_seat: Seat, is_execution: bool
 ) -> list[str]:
-    """Check Saint execution, Scarlet Woman takeover, and win suggestions after a death."""
+    """Check Poisoner death cleanup, Saint execution, Scarlet Woman takeover, and win suggestions."""
     alerts: list[str] = []
     ctx = NightContext(room=room, script=script)
+
+    # Clear poison tokens placed by a dying Poisoner
+    if dead_seat.role_id == "poisoner":
+        cleared = 0
+        for s in room.seats:
+            before = len(s.reminders)
+            s.reminders = [
+                r
+                for r in s.reminders
+                if not (
+                    r.role_id == "poisoner"
+                    and r.label == "中毒"
+                    and r.source_seat == dead_seat.seat_num
+                )
+            ]
+            cleared += before - len(s.reminders)
+        if cleared > 0:
+            alerts.append(f"投毒者 {dead_seat.seat_num}号({dead_seat.name}) 已死亡，其下毒效果已失效")
 
     if is_execution and dead_seat.role_id == "saint" and not ctx.is_impaired(dead_seat):
         alerts.append(f"圣徒 {dead_seat.seat_num}号({dead_seat.name}) 被处决，邪恶阵营获胜！")
@@ -182,12 +237,14 @@ def handle_death_triggers(
 
     dead_role = script.get_role(dead_seat.role_id or "")
     if dead_role and dead_role.team == "demon":
-        alive_before = len([s for s in room.seats if s.alive]) + 1
+        alive_before = len([s for s in room.seats if s.alive and not s.is_traveller]) + (
+            0 if dead_seat.is_traveller else 1
+        )
         sw = scarlet_woman_successor(room, script, alive_before)
         if sw is not None:
             if not sw.original_role_id:
                 sw.original_role_id = sw.role_id
-            sw.role_id = "imp"
+            sw.role_id = dead_seat.role_id
             sw.apparent_role_id = None
             sw.reminders.append(
                 Reminder(
@@ -197,11 +254,9 @@ def handle_death_triggers(
                     single_round=False,
                 )
             )
-            deliver_info_to_seat(
-                room, sw, "恶魔已死亡，你因红唇女郎能力成为了新的小恶魔！"
-            )
+            room.pending_sw_notify_seat = sw.seat_num
             alerts.append(
-                f"恶魔死亡且此前存活 {alive_before} 人（≥5），红唇女郎 {sw.seat_num}号({sw.name}) 已接任为小恶魔！"
+                f"恶魔死亡且此前存活 {alive_before} 人（≥5），红唇女郎 {sw.seat_num}号({sw.name}) 已接任为「{dead_role.name}」，将在今晚唤醒通知！"
             )
         else:
             alerts.append("恶魔死亡且无红唇女郎接任，善良阵营获胜！")
@@ -226,6 +281,7 @@ def execute_seat(
             role_id="undertaker",
             label="今日处决",
             single_round=True,
+            expires="dawn",
         )
     )
     alerts = handle_death_triggers(room, script, seat, is_execution=True)
@@ -241,16 +297,22 @@ def slayer_shoot(
     target = _get_seat(room, target_sn)
     alerts: list[str] = []
 
+    is_slayer_or_drunk = shooter.role_id == "slayer" or (
+        shooter.role_id == "drunk" and shooter.apparent_role_id == "slayer"
+    )
     already_used = any(
         r.role_id == "slayer" and r.label == "已用技能" for r in shooter.reminders
     )
-    _mark_used_ability(shooter, "slayer")
-    if already_used:
-        alerts.append(f"注意：{shooter_sn}号({shooter.name}) 此前已标记过「已用技能」。")
+    if is_slayer_or_drunk:
+        _mark_used_ability(shooter, "slayer")
+        if already_used:
+            alerts.append(f"注意：{shooter_sn}号({shooter.name}) 此前已标记过「已用技能」")
 
     ctx = NightContext(room=room, script=script)
     should_die = False
-    if shooter.role_id == "slayer" and not ctx.is_impaired(shooter) and not already_used:
+    if not shooter.alive:
+        alerts.append(f"{shooter_sn}号({shooter.name}) 已死亡，失去技能，无事发生")
+    elif shooter.role_id == "slayer" and not ctx.is_impaired(shooter) and not already_used:
         is_demon, can_misreg = ctx.registers_as(target, "demon")
         if is_demon:
             should_die = True
@@ -268,3 +330,74 @@ def slayer_shoot(
 
     room.day_alerts = alerts
     return should_die, alerts
+
+
+def start_exile(room: Room, target_sn: int) -> list[str]:
+    """Start an exile vote against a Traveller (does not consume ghost votes or executions)."""
+    target = _get_seat(room, target_sn)
+    if not target.is_traveller:
+        raise ValueError("只能对旅行者发起流放投票")
+    if not target.alive:
+        raise ValueError("该旅行者已被流放或死亡")
+    threshold = max(1, math.ceil(len(room.seats) / 2))
+    room.active_exile = {
+        "target_seat": target_sn,
+        "target_name": target.name,
+        "open": True,
+        "closed": False,
+        "votes": {},
+        "yes_seats": [],
+        "voted_seats": [],
+        "threshold": threshold,
+        "passed": False,
+    }
+    msg = f"发起对旅行者 {target_sn}号({target.name}) 的流放投票（需 {threshold} 票，不消耗幽灵票）"
+    room.day_alerts = [msg]
+    return [msg]
+
+
+def cast_exile_vote(room: Room, seat_num: int, vote: bool) -> tuple[bool, list[int]]:
+    """Record a player's exile vote. Alive and dead may vote freely without spending ghost votes."""
+    exile = room.active_exile
+    if not exile or not exile.get("open"):
+        raise ValueError("当前没有进行中的流放投票")
+    _get_seat(room, seat_num)
+    votes: dict[str, bool] = exile.setdefault("votes", {})
+    votes[str(seat_num)] = bool(vote)
+    voted_seats = sorted(int(k) for k in votes.keys())
+    yes_seats = sorted(int(k) for k, v in votes.items() if v)
+    exile["voted_seats"] = voted_seats
+    exile["yes_seats"] = yes_seats
+    all_voted = all(str(s.seat_num) in votes for s in room.seats)
+    return all_voted, yes_seats
+
+
+def finalize_exile(room: Room, yes_seats: list[int]) -> tuple[bool, list[str]]:
+    """Finalize an exile vote. Never consumes ghost votes or sets executed_today_seat."""
+    exile = room.active_exile
+    if not exile:
+        raise ValueError("当前没有进行中的流放投票")
+    unique_yes: list[int] = []
+    for sn in yes_seats:
+        if sn not in unique_yes:
+            unique_yes.append(sn)
+    target_sn = int(exile["target_seat"])
+    target = _get_seat(room, target_sn)
+    threshold = int(exile.get("threshold", 1))
+    passed = len(unique_yes) >= threshold
+    alerts: list[str] = []
+    if passed:
+        target.alive = False
+        alerts.append(
+            f"流放投票通过（{len(unique_yes)}/{threshold}）：旅行者 {target_sn}号({target.name}) 被流放（不占用今日处决）"
+        )
+    else:
+        alerts.append(
+            f"流放投票未通过（{len(unique_yes)}/{threshold}）：旅行者 {target_sn}号({target.name}) 留在场内"
+        )
+    exile["yes_seats"] = unique_yes
+    exile["open"] = False
+    exile["closed"] = True
+    exile["passed"] = passed
+    room.day_alerts = alerts
+    return passed, alerts

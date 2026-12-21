@@ -28,13 +28,14 @@ def deliver_info_to_seat(
     seat: Seat,
     message: str,
     extra: dict[str, Any] | None = None,
+    round_label: str | None = None,
 ) -> None:
     """Attach or append an InfoCard message on the target seat."""
-    round_label = f"第 {room.night_num} 夜" if room.night_num > 0 else "夜晚"
+    label = round_label or (f"第 {room.night_num} 夜" if room.night_num > 0 else "夜晚")
     if seat.current_info is None:
         seat.current_info = InfoCard(
             id=uuid.uuid4().hex[:10],
-            round_label=round_label,
+            round_label=label,
             messages=[message],
             extra=extra or {},
             acknowledged=False,
@@ -60,9 +61,12 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
 
     queue: list[dict[str, Any]] = []
 
+    std_count = len([s for s in room.seats if not s.is_traveller])
+    show_team_info = std_count >= 7 or "toymaker" in room.fabled_ids
+
     for key in order:
         if key == "__minion_info__":
-            if ctx.is_first_night and len(room.seats) >= 7:
+            if ctx.is_first_night and show_team_info:
                 step_id = "__minion_info__"
                 if step_id in done_steps:
                     queue.append(done_steps[step_id])
@@ -70,7 +74,7 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
                     minions = [
                         s.seat_num
                         for s in room.seats
-                        if (r := ctx.real_role(s)) and r.team == "minion"
+                        if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "minion"
                     ]
                     queue.append(
                         {
@@ -88,7 +92,7 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
             continue
 
         if key == "__demon_info__":
-            if ctx.is_first_night and len(room.seats) >= 7:
+            if ctx.is_first_night and show_team_info:
                 step_id = "__demon_info__"
                 if step_id in done_steps:
                     queue.append(done_steps[step_id])
@@ -96,7 +100,7 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
                     demons = [
                         s.seat_num
                         for s in room.seats
-                        if (r := ctx.real_role(s)) and r.team == "demon"
+                        if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "demon"
                     ]
                     queue.append(
                         {
@@ -115,6 +119,28 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
 
         role_def = script.get_role(key)
         if not role_def:
+            continue
+
+        if key == "scarlet_woman" and not ctx.is_first_night and room.pending_sw_notify_seat is not None:
+            sw_seat = ctx.seat_by_num(room.pending_sw_notify_seat)
+            if sw_seat and sw_seat.alive:
+                sw_step_id = f"scarlet_woman:{sw_seat.seat_num}"
+                if sw_step_id in done_steps:
+                    queue.append(done_steps[sw_step_id])
+                else:
+                    queue.append(
+                        {
+                            "step_id": sw_step_id,
+                            "kind": "role",
+                            "role_id": "scarlet_woman",
+                            "seat_num": sw_seat.seat_num,
+                            "label": f"{sw_seat.seat_num}号 {sw_seat.name}（红唇女郎接任恶魔）",
+                            "highlights": [],
+                            "reminder": "唤醒新恶魔，告知其因红唇女郎能力已成为恶魔。",
+                            "has_choice": False,
+                            "done": False,
+                        }
+                    )
             continue
 
         for seat in room.seats:
@@ -200,10 +226,10 @@ def build_team_info_texts(
     """Build first-night minion or demon info messages per recipient seat."""
     ctx = NightContext(room=room, script=script)
     minions = [
-        s for s in room.seats if (r := ctx.real_role(s)) and r.team == "minion"
+        s for s in room.seats if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "minion"
     ]
     demons = [
-        s for s in room.seats if (r := ctx.real_role(s)) and r.team == "demon"
+        s for s in room.seats if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "demon"
     ]
 
     results: list[tuple[int, str]] = []
@@ -285,6 +311,13 @@ def compute_suggestion_for_step(
     seat = ctx.seat_by_num(int(step["seat_num"]))
     if seat is None:
         return InfoSuggestion(text="今晚你没有获得信息")
+    if step.get("role_id") == "scarlet_woman":
+        real_role = ctx.real_role(seat)
+        new_role_name = real_role.name if real_role else "恶魔"
+        return InfoSuggestion(
+            text=f"恶魔已死亡，你因红唇女郎能力成为了新的「{new_role_name}」！",
+            reliable=True,
+        )
     eff_role = ctx.effective_role(seat)
     if not eff_role:
         return InfoSuggestion(text="今晚你没有获得信息")
@@ -319,6 +352,11 @@ def apply_decision_for_step(
     for target_sn, role_id, label, single_round in effect.add_reminders:
         target = ctx.seat_by_num(target_sn)
         if target:
+            expires = "manual"
+            if (role_id, label) == ("poisoner", "中毒"):
+                expires = "dusk"
+            elif (role_id, label) in (("monk", "被保护"), ("imp", "死亡")):
+                expires = "dawn"
             target.reminders.append(
                 Reminder(
                     id=uuid.uuid4().hex[:8],
@@ -326,6 +364,7 @@ def apply_decision_for_step(
                     label=label,
                     single_round=single_round,
                     source_seat=seat.seat_num,
+                    expires=expires,
                 )
             )
 
@@ -374,17 +413,27 @@ def _make_dummy_choose(seat_num: int) -> ChoosePrompt:
 def schedule_dummy_prompts(
     manager: RoomManager, hub: ConnectionHub, rt: RoomRuntime
 ) -> None:
-    """Push dummy selection cards to all non-waking seats after randomized delay."""
+    """Push dummy (and optionally uniform first-wave real choice) cards after randomized delay."""
     room = rt.room
-    active_role_seats = {
-        s["seat_num"]
-        for s in room.night_queue
-        if s.get("kind") == "role" and not s.get("done")
-    }
-    target_seats = [
-        s.seat_num for s in room.seats if s.seat_num not in active_role_seats
+    script = manager.get_script(room.settings.script_id)
+
+    active_role_steps: dict[int, dict[str, Any]] = {}
+    for s in room.night_queue:
+        if s.get("kind") == "role" and not s.get("done"):
+            active_role_steps[int(s["seat_num"])] = s
+
+    uniform = bool(getattr(room.settings, "uniform_night_cards", True))
+    target_seats: list[int] = [
+        s.seat_num for s in room.seats if s.seat_num not in active_role_steps
     ]
-    if not target_seats:
+    uniform_choice_steps: dict[int, dict[str, Any]] = {}
+    if uniform:
+        for sn, step in active_role_steps.items():
+            if step.get("has_choice") and step.get("role_id") != "ravenkeeper":
+                uniform_choice_steps[sn] = step
+
+    all_targets = target_seats + list(uniform_choice_steps.keys())
+    if not all_targets:
         return
 
     min_d = manager.settings.dummy_delay_min
@@ -397,26 +446,46 @@ def schedule_dummy_prompts(
                 seat.current_choose = _make_dummy_choose(sn)
         return
 
-    script = manager.get_script(room.settings.script_id)
-
-    async def _worker(sn: int, delay: float) -> None:
+    async def _worker(sn: int, delay: float, choice_step: dict[str, Any] | None) -> None:
         try:
             await asyncio.sleep(delay)
             async with rt.lock:
                 if rt.room.phase != "night":
                     return
-                still_active = any(
-                    st.get("kind") == "role"
-                    and not st.get("done")
-                    and st.get("seat_num") == sn
-                    for st in rt.room.night_queue
-                )
-                if still_active:
-                    return
                 seat = next((x for x in rt.room.seats if x.seat_num == sn), None)
                 if seat is None or seat.current_choose is not None:
                     return
-                seat.current_choose = _make_dummy_choose(sn)
+                if choice_step is not None:
+                    still_pending = any(
+                        st.get("step_id") == choice_step["step_id"] and not st.get("done")
+                        for st in rt.room.night_queue
+                    )
+                    if not still_pending:
+                        return
+                    seat.current_choose = build_prompt_for_step(rt.room, script, choice_step)
+                    if (
+                        not rt.room.night_step_state
+                        and (cur := current_night_step(rt.room))
+                        and cur.get("step_id") == choice_step["step_id"]
+                    ):
+                        rt.room.night_step_state = {
+                            "step_id": choice_step["step_id"],
+                            "pushed": True,
+                            "submitted": False,
+                            "confirmed": False,
+                            "choices": [],
+                            "suggestion": None,
+                        }
+                else:
+                    still_active = any(
+                        st.get("kind") == "role"
+                        and not st.get("done")
+                        and st.get("seat_num") == sn
+                        for st in rt.room.night_queue
+                    )
+                    if still_active:
+                        return
+                    seat.current_choose = _make_dummy_choose(sn)
                 rt.room.version += 1
                 await asyncio.to_thread(manager.storage.save_room, rt.room)
             await hub.broadcast_room(rt, script)
@@ -425,7 +494,10 @@ def schedule_dummy_prompts(
 
     for sn in target_seats:
         delay = random.uniform(min_d, max_d)
-        rt.tasks.append(asyncio.create_task(_worker(sn, delay)))
+        rt.tasks.append(asyncio.create_task(_worker(sn, delay, None)))
+    for sn, step in uniform_choice_steps.items():
+        delay = random.uniform(min_d, max_d)
+        rt.tasks.append(asyncio.create_task(_worker(sn, delay, step)))
 
 
 def schedule_dummy_info(

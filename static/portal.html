@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>血染钟楼 · 面杀辅助器</title>
-  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <link rel="stylesheet" href="__BASE__/static/css/app.css?v=__ASSET_VER__" />
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
@@ -55,7 +55,7 @@
           <label for="script-select">选择剧本</label>
           <div class="row-nowrap">
             <select id="script-select" style="flex:1;"></select>
-            <button type="button" id="btn-open-upload" class="icon-btn" title="上传自定义剧本 JSON"></button>
+            <button type="button" id="btn-open-upload" class="secondary sm" title="上传自定义剧本 JSON"><span id="ico-upload-btn"></span>导入 JSON</button>
           </div>
         </div>
 
@@ -117,7 +117,7 @@
     <div class="modal-panel">
       <div class="space-between" style="margin-bottom:12px;">
         <h3 style="margin:0; display:flex; align-items:center; gap:6px;"><span id="ico-upload-title"></span>上传自定义剧本</h3>
-        <button type="button" id="btn-close-upload" class="icon-btn"></button>
+        <button type="button" id="btn-close-upload" class="icon-btn" aria-label="关闭"></button>
       </div>
       <div class="field">
         <label for="custom-script-id">剧本 ID（仅限小写字母、数字、_ 或 -，官方列表格式必填）</label>
@@ -135,9 +135,14 @@
         <button type="button" id="btn-cancel-upload" class="secondary">取消</button>
         <button type="button" id="btn-submit-upload" class="gold">上传并加载</button>
       </div>
+      <div class="divider"></div>
+      <div>
+        <div class="muted" style="font-size:12px; font-weight:700; margin-bottom:6px;">已上传的自定义剧本</div>
+        <div id="custom-script-list" class="stack" style="gap:6px;"></div>
+      </div>
     </div>
   </div>
 
-  <script type="module" src="__BASE__/static/js/portal.js"></script>
+  <script type="module" src="__BASE__/static/js/portal.js?v=__ASSET_VER__"></script>
 </body>
 </html>

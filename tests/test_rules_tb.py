@@ -224,3 +224,108 @@ def test_spy_grimoire_snapshot():
     assert sug.grimoire_snapshot is not None
     assert len(sug.grimoire_snapshot) == 5
     assert "酒鬼" in sug.grimoire_snapshot[1]["role_name"]
+    assert "alive" in sug.grimoire_snapshot[0]
+    assert "ghost_vote_used" in sug.grimoire_snapshot[0]
+
+
+def test_mayor_bounce_wakes_ravenkeeper(client: TestClient):
+    res = client.post("/api/v1/rooms", json={"script_id": "trouble_brewing"})
+    code, st_token = res.json()["code"], res.json()["st_token"]
+    roles = ["mayor", "ravenkeeper", "soldier", "poisoner", "imp"]
+    for i in range(1, 6):
+        client.post(f"/api/v1/rooms/{code}/join", json={"name": f"P{i}"})
+    for idx, rid in enumerate(roles, start=1):
+        client.post(
+            f"/api/v1/rooms/{code}/actions",
+            headers={"X-ST-Token": st_token},
+            json={"action": "set_role", "payload": {"seat_num": idx, "role_id": rid}},
+        )
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "deal"})
+    # Fast-forward to Night 2
+    for act in ("start_night", "start_dawn", "announce_dawn", "start_night"):
+        client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": act})
+
+    # Imp kills Mayor (1), bounced to Ravenkeeper (2)
+    r = client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "confirm_choice", "payload": {"step_id": "imp:5", "choices": [1], "bounce_target": 2}},
+    )
+    assert r.status_code == 200
+    st = client.get(f"/api/v1/rooms/{code}/state", headers={"X-ST-Token": st_token}).json()
+    assert st["pending_deaths"] == [2]
+    assert any(s["role_id"] == "ravenkeeper" and s["seat_num"] == 2 for s in st["night_queue"])
+
+
+def test_spy_no_leak_when_false_or_poisoned(client: TestClient):
+    res = client.post("/api/v1/rooms", json={"script_id": "trouble_brewing"})
+    code, st_token = res.json()["code"], res.json()["st_token"]
+    roles = ["washerwoman", "empath", "soldier", "spy", "imp"]
+    players = [
+        client.post(f"/api/v1/rooms/{code}/join", json={"name": f"P{i}"}).json()
+        for i in range(1, 6)
+    ]
+    for idx, rid in enumerate(roles, start=1):
+        client.post(
+            f"/api/v1/rooms/{code}/actions",
+            headers={"X-ST-Token": st_token},
+            json={"action": "set_role", "payload": {"seat_num": idx, "role_id": rid}},
+        )
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "deal"})
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "start_night"})
+    client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "add_reminder", "payload": {"seat_num": 4, "role_id": "poisoner", "label": "中毒", "single_round": True}},
+    )
+    client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "send_info", "payload": {"step_id": "spy:4", "use_false": True}},
+    )
+    pv = client.get(
+        f"/api/v1/rooms/{code}/state",
+        headers={"X-Player-Token": players[3]["player_token"]},
+    ).json()
+    assert "grimoire" not in pv["me"]["current_info"]["extra"]
+
+
+def test_poisoned_monk_and_auto_setup_cleanup(client: TestClient):
+    script = _tb_script()
+    room = _make_room(["monk", "soldier", "mayor", "poisoner", "imp"], night_num=2)
+    room.seats[0].reminders.append(
+        Reminder(id="p1", role_id="poisoner", label="中毒", single_round=True, source_seat=4)
+    )
+    ctx = NightContext(room=room, script=script)
+    eff = get_handler("monk").apply_decision(ctx, room.seats[0], [2])
+    assert eff.add_reminders == []
+
+    # auto_setup clears stale manual reminders
+    from botc_helper.engine.setup import auto_setup
+
+    auto_setup(room, script, seed=123)
+    assert all(len(s.reminders) == 0 or all(r.label == "干扰项" for r in s.reminders) for s in room.seats)
+    assert not any(r.label == "中毒" for s in room.seats for r in s.reminders)
+
+
+def test_confirm_choice_empty_blocked(client: TestClient):
+    res = client.post("/api/v1/rooms", json={"script_id": "trouble_brewing"})
+    code, st_token = res.json()["code"], res.json()["st_token"]
+    roles = ["fortune_teller", "empath", "soldier", "poisoner", "imp"]
+    for i in range(1, 6):
+        client.post(f"/api/v1/rooms/{code}/join", json={"name": f"P{i}"})
+    for idx, rid in enumerate(roles, start=1):
+        client.post(
+            f"/api/v1/rooms/{code}/actions",
+            headers={"X-ST-Token": st_token},
+            json={"action": "set_role", "payload": {"seat_num": idx, "role_id": rid}},
+        )
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "deal"})
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "start_night"})
+
+    bad = client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "confirm_choice", "payload": {"step_id": "fortune_teller:1"}},
+    )
+    assert bad.status_code == 400

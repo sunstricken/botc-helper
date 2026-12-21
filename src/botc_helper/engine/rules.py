@@ -95,25 +95,34 @@ class NightContext:
             return (left, None)
         return (left, right)
 
+    def seat_is_evil(self, seat: Seat) -> bool:
+        """Return actual alignment taking explicit override into account."""
+        if seat.alignment is not None:
+            return seat.alignment == "evil"
+        role = self.real_role(seat)
+        if not role:
+            return False
+        return role.team in ("minion", "demon")
+
     def registers_as(self, seat: Seat, query: str) -> tuple[bool, bool]:
         """Return (default_match, can_misregister) for alignment/team queries.
 
         query in {'good', 'evil', 'townsfolk', 'outsider', 'minion', 'demon'}.
         """
         role = self.real_role(seat)
-        if not role:
+        if not role and seat.alignment is None:
             return (False, False)
 
-        is_evil = role.team in ("minion", "demon")
+        is_evil = self.seat_is_evil(seat)
         if query == "evil":
             default_match = is_evil
         elif query == "good":
             default_match = not is_evil
         else:
-            default_match = role.team == query
+            default_match = bool(role and role.team == query)
 
         can_misregister = False
-        if not self.is_impaired(seat):
+        if role and not self.is_impaired(seat):
             if role.id == "recluse" and query in ("evil", "minion", "demon"):
                 can_misregister = True
             elif role.id == "spy" and query in ("good", "townsfolk", "outsider"):
@@ -153,9 +162,11 @@ def scarlet_woman_successor(
     return None
 
 
-def check_win_suggestion(room: Room, script: ScriptDefinition) -> dict | None:
+def check_win_suggestion(
+    room: Room, script: ScriptDefinition, at_dusk: bool = False
+) -> dict | None:
     """Evaluate board state and return an endgame suggestion if a win condition is met."""
-    alive_seats = [s for s in room.seats if s.alive]
+    alive_seats = [s for s in room.seats if s.alive and not s.is_traveller]
     demons_alive = [
         s
         for s in alive_seats
@@ -178,9 +189,10 @@ def check_win_suggestion(room: Room, script: ScriptDefinition) -> dict | None:
     if len(alive_seats) <= 2 and demons_alive:
         return {"winner": "evil", "reason": "仅剩 2 名或更少存活玩家且恶魔存活，邪恶阵营获胜"}
 
-    # Mayor 3-alive no-execution check at dawn/dusk
+    # Mayor 3-alive no-execution check only at dusk
     if (
-        len(alive_seats) == 3
+        at_dusk
+        and len(alive_seats) == 3
         and room.executed_today_seat is None
         and room.day_num >= 1
     ):

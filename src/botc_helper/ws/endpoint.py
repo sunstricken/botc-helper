@@ -81,9 +81,9 @@ async def handle_websocket(
                 if s.seat_num == conn.seat_num:
                     s.online = True
                     break
-        await hub.broadcast_room(rt, script)
+        await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
     else:
-        await hub.send_state(conn, rt, script)
+        await hub.send_state(conn, rt, script, catalog_roles=manager.catalog_roles)
 
     hb_task = asyncio.create_task(
         _heartbeat_loop(conn, max(5, manager.settings.heartbeat_seconds))
@@ -157,4 +157,4 @@ async def handle_websocket(
                         if s.seat_num == conn.seat_num:
                             s.online = False
                             break
-                await hub.broadcast_room(rt, script)
+                await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)

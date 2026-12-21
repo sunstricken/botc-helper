@@ -63,15 +63,16 @@ def compute_expected_counts(
 def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
     """Validate current role assignment and return human-readable warnings."""
     warnings: list[str] = []
-    count = len(room.seats)
+    std_seats = [s for s in room.seats if not s.is_traveller]
+    count = len(std_seats)
     if count < 5 or count > 15:
-        warnings.append(f"当前共 {count} 个座位，建议 5–15 人开局。")
+        warnings.append(f"当前共 {count} 个标准座位，建议 5–15 人开局（旅行者不计入）。")
 
     assigned_roles: list[RoleDef] = []
     seen_ids: dict[str, int] = {}
     actual_counts = {"townsfolk": 0, "outsider": 0, "minion": 0, "demon": 0}
 
-    for seat in room.seats:
+    for seat in std_seats:
         if not seat.role_id:
             warnings.append(f"{seat.seat_num}号({seat.name}) 尚未分配角色。")
             continue
@@ -80,7 +81,8 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
             warnings.append(f"{seat.seat_num}号角色 {seat.role_id} 不在当前剧本中。")
             continue
         assigned_roles.append(role)
-        actual_counts[role.team] += 1
+        if role.team in actual_counts:
+            actual_counts[role.team] += 1
         seen_ids[role.id] = seen_ids.get(role.id, 0) + 1
 
     for rid, cnt in seen_ids.items():
@@ -93,7 +95,20 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
         count, [r.id for r in assigned_roles], script
     )
     if expected is not None and len(assigned_roles) == count:
-        if actual_counts != expected:
+        has_sentinel = "sentinel" in room.fabled_ids
+        is_match = actual_counts == expected
+        if not is_match and has_sentinel:
+            # Sentinel allows +/- 1 outsider offset (with opposite townsfolk offset)
+            diff_o = actual_counts["outsider"] - expected["outsider"]
+            diff_t = actual_counts["townsfolk"] - expected["townsfolk"]
+            if (
+                abs(diff_o) == 1
+                and diff_t == -diff_o
+                and actual_counts["minion"] == expected["minion"]
+                and actual_counts["demon"] == expected["demon"]
+            ):
+                is_match = True
+        if not is_match:
             warnings.append(
                 "阵营人数与推荐配比不一致："
                 f"当前 镇{actual_counts['townsfolk']}/外{actual_counts['outsider']}/"
@@ -104,7 +119,7 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
             )
 
     in_play_ids = {r.id for r in assigned_roles}
-    for seat in room.seats:
+    for seat in std_seats:
         if seat.role_id == "drunk":
             fake = script.get_role(seat.apparent_role_id or "")
             if not fake or fake.team != "townsfolk":
@@ -115,7 +130,7 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
                 )
 
     drunk_fakes = {
-        s.apparent_role_id for s in room.seats if s.role_id == "drunk" and s.apparent_role_id
+        s.apparent_role_id for s in std_seats if s.role_id == "drunk" and s.apparent_role_id
     }
     for bluff_id in room.bluffs:
         if bluff_id in in_play_ids:
@@ -157,9 +172,10 @@ def auto_setup(
     room: Room, script: ScriptDefinition, seed: int | None = None
 ) -> list[str]:
     """Randomly assign roles, drunk fake role, demon bluffs, and red herring."""
-    count = len(room.seats)
+    std_seats = [s for s in room.seats if not s.is_traveller]
+    count = len(std_seats)
     if count < 5 or count > 15:
-        raise ValueError("自动发牌仅支持 5–15 名玩家")
+        raise ValueError("自动发牌仅支持 5–15 名标准玩家")
 
     rng = random.Random(seed if seed is not None else room.seed)
     base = BASE_DISTRIBUTION[count]
@@ -193,15 +209,14 @@ def auto_setup(
     chosen_roles = chosen_townsfolk + chosen_outsiders + chosen_minions + chosen_demons
     rng.shuffle(chosen_roles)
 
-    for seat, role in zip(room.seats, chosen_roles):
+    for seat, role in zip(std_seats, chosen_roles):
         seat.role_id = role.id
         seat.original_role_id = role.id
         seat.apparent_role_id = None
+        seat.alignment = None
         seat.alive = True
         seat.ghost_vote_used = False
-        seat.reminders = [
-            r for r in seat.reminders if r.role_id not in ("drunk", "fortune_teller")
-        ]
+        seat.reminders = []
 
     in_play_ids = {r.id for r in chosen_roles}
 
@@ -225,12 +240,8 @@ def auto_setup(
     bluff_count = min(3, len(bluff_candidates))
     room.bluffs = [r.id for r in rng.sample(bluff_candidates, bluff_count)]
 
-    # Red herring if fortune_teller is in play (real or drunk)
-    has_ft = any(
-        s.role_id == "fortune_teller"
-        or (s.role_id == "drunk" and s.apparent_role_id == "fortune_teller")
-        for s in room.seats
-    )
+    # Red herring only if a REAL fortune_teller is in play (Drunk FT has no real red herring)
+    has_ft = any(s.role_id == "fortune_teller" for s in room.seats)
     if has_ft:
         good_seats = [
             s

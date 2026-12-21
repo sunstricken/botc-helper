@@ -4,21 +4,66 @@ from typing import Any
 
 from botc_helper.engine.rules import list_single_round_reminders
 from botc_helper.models.room import Room, Seat
-from botc_helper.models.script import ScriptDefinition
+from botc_helper.models.script import RoleDef, ScriptDefinition
 
 
-def _public_seats(room: Room) -> list[dict[str, Any]]:
-    return [
-        {
+def _lookup_role(
+    role_id: str | None,
+    script: ScriptDefinition,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> RoleDef | None:
+    if not role_id:
+        return None
+    r = script.get_role(role_id)
+    if r is not None:
+        return r
+    if catalog_roles:
+        return catalog_roles.get(role_id)
+    return None
+
+
+def _public_seats(
+    room: Room,
+    script: ScriptDefinition,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for s in room.seats:
+        entry: dict[str, Any] = {
             "seat_num": s.seat_num,
             "name": s.name,
             "alive": s.alive,
             "ghost_vote_used": s.ghost_vote_used,
             "online": s.online,
             "bound": s.bound,
+            "is_traveller": s.is_traveller,
         }
-        for s in room.seats
-    ]
+        if s.is_traveller and s.role_id:
+            tr = _lookup_role(s.role_id, script, catalog_roles)
+            entry["traveller_role_id"] = s.role_id
+            entry["traveller_role_name"] = tr.name if tr else s.role_id
+        items.append(entry)
+    return items
+
+
+def _special_list(
+    ids: list[str], catalog_roles: dict[str, RoleDef] | None
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not catalog_roles:
+        return out
+    for rid in ids:
+        r = catalog_roles.get(rid)
+        if r:
+            out.append(
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "team": r.team,
+                    "ability": r.ability,
+                }
+            )
+    return out
 
 
 def _public_nomination(room: Room) -> dict[str, Any] | None:
@@ -35,10 +80,32 @@ def _public_nomination(room: Room) -> dict[str, Any] | None:
         "threshold": nom.get("threshold", 0),
         "passed": nom.get("passed", False),
         "voted_seats": list(nom.get("voted_seats", [])),
+        "vote_order": list(nom.get("vote_order", [])),
     }
 
 
-def _public_base(room: Room, script: ScriptDefinition) -> dict[str, Any]:
+def _find_butler_master(room: Room) -> dict[str, int] | None:
+    butler = next((s for s in room.seats if s.alive and s.role_id == "butler"), None)
+    if not butler:
+        return None
+    master = next(
+        (
+            s
+            for s in room.seats
+            if any(r.role_id == "butler" and r.label == "主人" for r in s.reminders)
+        ),
+        None,
+    )
+    if not master:
+        return None
+    return {"butler_seat": butler.seat_num, "master_seat": master.seat_num}
+
+
+def _public_base(
+    room: Room,
+    script: ScriptDefinition,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> dict[str, Any]:
     return {
         "code": room.code,
         "version": room.version,
@@ -60,30 +127,47 @@ def _public_base(room: Room, script: ScriptDefinition) -> dict[str, Any]:
                 }
                 for r in script.roles
             ],
+            "first_night_order": list(script.first_night_order),
+            "other_night_order": list(script.other_night_order),
+            "jinxes": [j.model_dump() for j in script.jinxes],
         },
-        "seats": _public_seats(room),
+        "fabled": _special_list(room.fabled_ids, catalog_roles),
+        "loric": _special_list(room.loric_ids, catalog_roles),
+        "seats": _public_seats(room, script, catalog_roles),
         "dawn_deaths": list(room.dawn_deaths),
         "executed_today_seat": room.executed_today_seat,
+        "nominators_today": list(room.nominators_today),
+        "nominees_today": list(room.nominees_today),
         "on_the_block_seat": room.on_the_block_seat,
         "on_the_block_votes": room.on_the_block_votes,
         "active_nomination": _public_nomination(room),
+        "active_exile": dict(room.active_exile) if room.active_exile else None,
+        "day_nominations_history": list(room.day_nominations_history),
+        "timer_ends_at": room.timer_ends_at,
+        "timer_label": room.timer_label,
         "winner": room.winner,
         "win_reason": room.win_reason,
     }
 
 
-def _endgame_reveal(room: Room, script: ScriptDefinition) -> dict[str, Any] | None:
+def _endgame_reveal(
+    room: Room,
+    script: ScriptDefinition,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> dict[str, Any] | None:
     if room.phase != "ended" or not room.settings.reveal_on_end:
         return None
     revealed_seats = []
     for s in room.seats:
-        role = script.get_role(s.role_id or "")
-        apparent = script.get_role(s.apparent_role_id or "") if s.apparent_role_id else None
+        role = _lookup_role(s.role_id, script, catalog_roles)
+        apparent = _lookup_role(s.apparent_role_id, script, catalog_roles)
         revealed_seats.append(
             {
                 "seat_num": s.seat_num,
                 "name": s.name,
                 "alive": s.alive,
+                "is_traveller": s.is_traveller,
+                "alignment": s.alignment,
                 "role_id": s.role_id,
                 "role_name": role.name if role else "",
                 "team": role.team if role else "",
@@ -99,18 +183,25 @@ def _endgame_reveal(room: Room, script: ScriptDefinition) -> dict[str, Any] | No
     }
 
 
-def st_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
-    """Full storyteller view including grimoire, night queue, and logs."""
+def st_view(
+    room: Room,
+    script: ScriptDefinition,
+    can_undo: bool = False,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> dict[str, Any]:
+    """Full storyteller view including grimoire, night queue, specials, and logs."""
     seats_data = []
     for s in room.seats:
-        role = script.get_role(s.role_id or "")
-        apparent = script.get_role(s.apparent_role_id or "") if s.apparent_role_id else None
+        role = _lookup_role(s.role_id, script, catalog_roles)
+        apparent = _lookup_role(s.apparent_role_id, script, catalog_roles)
         seats_data.append(
             {
                 "seat_num": s.seat_num,
                 "name": s.name,
                 "bound": s.bound,
                 "online": s.online,
+                "is_traveller": s.is_traveller,
+                "alignment": s.alignment,
                 "role_id": s.role_id,
                 "role_name": role.name if role else "",
                 "team": role.team if role else "",
@@ -125,6 +216,21 @@ def st_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
             }
         )
 
+    specials: dict[str, list[dict[str, Any]]] = {
+        "travellers": [],
+        "fabled": [],
+        "loric": [],
+    }
+    if catalog_roles:
+        for r in catalog_roles.values():
+            item = {"id": r.id, "name": r.name, "team": r.team, "ability": r.ability}
+            if r.team == "traveller":
+                specials["travellers"].append(item)
+            elif r.team == "fabled":
+                specials["fabled"].append(item)
+            elif r.team == "loric":
+                specials["loric"].append(item)
+
     return {
         "role": "st",
         "code": room.code,
@@ -134,6 +240,11 @@ def st_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
         "night_num": room.night_num,
         "settings": room.settings.model_dump(),
         "script": script.model_dump(),
+        "fabled_ids": list(room.fabled_ids),
+        "loric_ids": list(room.loric_ids),
+        "fabled": _special_list(room.fabled_ids, catalog_roles),
+        "loric": _special_list(room.loric_ids, catalog_roles),
+        "catalog_specials": specials,
         "seats": seats_data,
         "bluffs": list(room.bluffs),
         "red_herring_seat": room.red_herring_seat,
@@ -151,6 +262,12 @@ def st_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
         "on_the_block_seat": room.on_the_block_seat,
         "on_the_block_votes": room.on_the_block_votes,
         "active_nomination": room.active_nomination,
+        "active_exile": dict(room.active_exile) if room.active_exile else None,
+        "day_nominations_history": list(room.day_nominations_history),
+        "butler_master": _find_butler_master(room),
+        "timer_ends_at": room.timer_ends_at,
+        "timer_label": room.timer_label,
+        "can_undo": can_undo,
         "day_alerts": list(room.day_alerts),
         "winner": room.winner,
         "win_reason": room.win_reason,
@@ -159,18 +276,24 @@ def st_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
     }
 
 
-def player_view(room: Room, seat: Seat, script: ScriptDefinition) -> dict[str, Any]:
+def player_view(
+    room: Room,
+    seat: Seat,
+    script: ScriptDefinition,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> dict[str, Any]:
     """Filtered player view. Never exposes other roles or the 'drunk' identity."""
-    base = _public_base(room, script)
+    base = _public_base(room, script, catalog_roles)
 
     self_role_data: dict[str, Any] | None = None
-    if room.phase != "lobby" and seat.role_id:
+    self_alignment: str | None = None
+    if (room.phase != "lobby" or seat.is_traveller) and seat.role_id:
         display_role_id = (
             seat.apparent_role_id
             if seat.role_id == "drunk" and seat.apparent_role_id
             else seat.role_id
         )
-        role_def = script.get_role(display_role_id)
+        role_def = _lookup_role(display_role_id, script, catalog_roles)
         if role_def:
             # Never expose 'drunk' to a drunk player
             self_role_data = {
@@ -179,6 +302,12 @@ def player_view(room: Room, seat: Seat, script: ScriptDefinition) -> dict[str, A
                 "team": "townsfolk" if seat.role_id == "drunk" else role_def.team,
                 "ability": role_def.ability,
             }
+            if seat.role_id == "drunk":
+                self_alignment = "good"
+            elif seat.alignment is not None:
+                self_alignment = seat.alignment
+            else:
+                self_alignment = "evil" if role_def.team in ("minion", "demon") else "good"
 
     my_vote: bool | None = None
     if room.active_nomination:
@@ -188,29 +317,56 @@ def player_view(room: Room, seat: Seat, script: ScriptDefinition) -> dict[str, A
         elif seat.seat_num in votes_map:
             my_vote = bool(votes_map[seat.seat_num])
 
+    my_exile_vote: bool | None = None
+    if room.active_exile:
+        evotes = room.active_exile.get("votes", {})
+        if str(seat.seat_num) in evotes:
+            my_exile_vote = bool(evotes[str(seat.seat_num)])
+
+    my_master_seat: int | None = None
+    if seat.role_id == "butler":
+        master = next(
+            (
+                s
+                for s in room.seats
+                if any(r.role_id == "butler" and r.label == "主人" for r in s.reminders)
+            ),
+            None,
+        )
+        if master:
+            my_master_seat = master.seat_num
+
     base["role"] = "player"
     base["me"] = {
         "seat_num": seat.seat_num,
         "name": seat.name,
         "alive": seat.alive,
+        "is_traveller": seat.is_traveller,
+        "alignment": self_alignment,
         "ghost_vote_used": seat.ghost_vote_used,
         "assigned_role": self_role_data,
         "current_choose": seat.current_choose.model_dump() if seat.current_choose else None,
         "current_info": seat.current_info.model_dump() if seat.current_info else None,
         "info_history": [c.model_dump() for c in seat.info_history],
         "my_vote": my_vote,
+        "my_exile_vote": my_exile_vote,
+        "my_master_seat": my_master_seat,
     }
-    reveal = _endgame_reveal(room, script)
+    reveal = _endgame_reveal(room, script, catalog_roles)
     if reveal is not None:
         base["reveal"] = reveal
     return base
 
 
-def board_view(room: Room, script: ScriptDefinition) -> dict[str, Any]:
+def board_view(
+    room: Room,
+    script: ScriptDefinition,
+    catalog_roles: dict[str, RoleDef] | None = None,
+) -> dict[str, Any]:
     """Public board/spectator view. Strictly hides all secret roles and night info."""
-    base = _public_base(room, script)
+    base = _public_base(room, script, catalog_roles)
     base["role"] = "board"
-    reveal = _endgame_reveal(room, script)
+    reveal = _endgame_reveal(room, script, catalog_roles)
     if reveal is not None:
         base["reveal"] = reveal
     return base

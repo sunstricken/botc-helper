@@ -1,6 +1,7 @@
 import { renderTownSquareRing } from "./circle.js";
 import {
   apiFetch,
+  apiUrl,
   bindReveal,
   createRoomSocket,
   escapeHtml,
@@ -22,10 +23,13 @@ let socket = null;
 let latestView = null;
 let activeTab = "home";
 let squareMode = "circle";
+let scriptViewMode = "roles"; // "roles" | "first" | "other"
 let scriptFilter = "all";
 let selectedTargets = [];
 let lastChooseStepId = null;
 let lastInfoCardId = null;
+let lastVibratedTimerEnd = null;
+let pTimerHandle = null;
 
 // Inject icons
 document.getElementById("p-join-crest").innerHTML = uiIcon("clocktower", 26);
@@ -77,6 +81,17 @@ document.getElementById("p-sq-toggle").addEventListener("click", () => {
   if (latestView) renderSquare(latestView);
 });
 
+document.querySelectorAll("#p-script-view .seg-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    scriptViewMode = btn.dataset.sview;
+    document.querySelectorAll("#p-script-view .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sview === scriptViewMode);
+    });
+    document.getElementById("p-script-filter").classList.toggle("hidden", scriptViewMode !== "roles");
+    if (latestView) renderScriptRef(latestView);
+  });
+});
+
 document.querySelectorAll("#p-script-filter .seg-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     scriptFilter = btn.dataset.team;
@@ -87,15 +102,124 @@ document.querySelectorAll("#p-script-filter .seg-btn").forEach((btn) => {
   });
 });
 
-async function loadPublicMeta() {
-  try {
-    const pub = await apiFetch(`/api/v1/rooms/${encodeURIComponent(code)}/public`);
-    document.getElementById("p-join-meta").textContent =
-      `剧本：${pub.script?.name || ""} · 当前已入座 ${pub.seats.length} 人`;
-  } catch (err) {
-    document.getElementById("p-join-meta").textContent = err.message;
+document.getElementById("p-notes-clear").addEventListener("click", () => {
+  if (window.confirm("确定清空所有本地座位笔记吗？")) {
+    saveNotes({});
+    if (latestView) renderNotes(latestView);
+  }
+});
+
+function updatePlayerTimer() {
+  const banner = document.getElementById("p-timer-banner");
+  if (!banner || !latestView || !latestView.timer_ends_at) {
+    if (banner) banner.classList.add("hidden");
+    return;
+  }
+  const diff = Math.max(0, Math.ceil(latestView.timer_ends_at - Date.now() / 1000));
+  const m = String(Math.floor(diff / 60)).padStart(2, "0");
+  const s = String(diff % 60).padStart(2, "0");
+  banner.classList.remove("hidden");
+  banner.innerHTML = `<span>${uiIcon("clock", 15)} <strong>${escapeHtml(latestView.timer_label || "讨论倒计时")}：</strong>${diff > 0 ? `${m}:${s}` : "时间到！"}</span>`;
+  if (diff === 0 && lastVibratedTimerEnd !== latestView.timer_ends_at) {
+    lastVibratedTimerEnd = latestView.timer_ends_at;
+    vibrateCard();
   }
 }
+
+if (pTimerHandle) clearInterval(pTimerHandle);
+pTimerHandle = setInterval(updatePlayerTimer, 1000);
+
+function renderGrimoireTable(grimoire) {
+  if (!Array.isArray(grimoire) || !grimoire.length) return "";
+  return `
+    <div class="table-wrap" style="margin-top:8px; max-height:220px; overflow:auto;">
+      <table>
+        <thead><tr><th>号</th><th>玩家</th><th>状态</th><th>角色</th><th>标记</th></tr></thead>
+        <tbody>
+          ${grimoire
+            .map((g) => {
+              const aliveKnown = typeof g.alive === "boolean";
+              const statusTxt = !aliveKnown
+                ? "-"
+                : g.alive
+                ? "活"
+                : g.ghost_vote_used
+                ? "死·无票"
+                : "死·有票";
+              return `
+            <tr>
+              <td>${g.seat_num}</td>
+              <td>${escapeHtml(g.name)}</td>
+              <td>${statusTxt}</td>
+              <td>${escapeHtml(g.role_name)}</td>
+              <td>${escapeHtml((g.reminders || []).join(","))}</td>
+            </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+async function loadPublicMeta() {
+  const metaEl = document.getElementById("p-join-meta");
+  const seatField = document.getElementById("p-seat-field");
+  const seatSel = document.getElementById("p-seat-select");
+  const nameInput = document.getElementById("p-name");
+  const submitBtn = document.getElementById("p-join-submit");
+  const backHome = document.getElementById("p-back-home");
+  backHome.href = apiUrl("/") || "/";
+  try {
+    const pub = await apiFetch(`/api/v1/rooms/${encodeURIComponent(code)}/public`);
+    const boundCount = pub.seats.filter((s) => s.bound).length;
+    const unboundSeats = pub.seats.filter((s) => !s.bound);
+    metaEl.textContent =
+      `剧本：${pub.script?.name || ""} · 已入座 ${boundCount} 人（空座 ${unboundSeats.length} 个）`;
+    nameInput.disabled = false;
+    seatSel.disabled = false;
+    submitBtn.disabled = false;
+    backHome.classList.add("hidden");
+
+    if (unboundSeats.length > 0) {
+      seatField.classList.remove("hidden");
+      const opts = [];
+      if (pub.phase === "lobby" && pub.seats.length < 15) {
+        opts.push(`<option value="">自动分配（优先空座或新座）</option>`);
+      }
+      for (const s of unboundSeats) {
+        opts.push(`<option value="${s.seat_num}">${s.seat_num}号 ${escapeHtml(s.name)}（空座）</option>`);
+      }
+      seatSel.innerHTML = opts.join("");
+    } else {
+      seatField.classList.add("hidden");
+      seatSel.innerHTML = "";
+    }
+  } catch (err) {
+    metaEl.textContent = err.message || "房间不存在或已归档";
+    seatField.classList.add("hidden");
+    nameInput.disabled = true;
+    seatSel.disabled = true;
+    submitBtn.disabled = true;
+    backHome.classList.remove("hidden");
+  }
+}
+
+document.getElementById("p-rename-btn").addEventListener("click", async () => {
+  if (!latestView || !socket) return;
+  const next = window.prompt("输入你的新昵称（最多 24 字）", latestView.me.name || "");
+  if (next === null) return;
+  const trimmed = next.trim();
+  if (!trimmed) {
+    showToast("昵称不能为空");
+    return;
+  }
+  try {
+    await socket.sendAction("rename", { name: trimmed });
+    showToast("昵称已更新");
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 function renderNightCards(view) {
   const me = view.me;
@@ -174,25 +298,7 @@ function renderNightCards(view) {
     infoEl.classList.remove("hidden");
     let extraHtml = "";
     if (info.extra && Array.isArray(info.extra.grimoire)) {
-      extraHtml = `
-        <div class="table-wrap" style="margin-top:8px; max-height:220px; overflow:auto;">
-          <table>
-            <thead><tr><th>号</th><th>玩家</th><th>角色</th><th>标记</th></tr></thead>
-            <tbody>
-              ${info.extra.grimoire
-                .map(
-                  (g) => `
-                <tr>
-                  <td>${g.seat_num}</td>
-                  <td>${escapeHtml(g.name)}</td>
-                  <td>${escapeHtml(g.role_name)}</td>
-                  <td>${escapeHtml((g.reminders || []).join(","))}</td>
-                </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`;
+      extraHtml = renderGrimoireTable(info.extra.grimoire);
     }
     infoEl.innerHTML = `
       <div style="font-weight:700; font-size:15px; margin-bottom:8px;">今晚信息</div>
@@ -250,12 +356,16 @@ function renderSquare(view) {
         const ghost = s.alive
           ? ""
           : `<div class="token-ghost ${s.ghost_vote_used ? "used" : ""}">${uiIcon("ghost", 9)}</div>`;
+        const teamCls = s.is_traveller ? "team-traveller" : "team-public";
+        const travTag = s.is_traveller && s.traveller_role_name
+          ? `<span class="token-role-name" style="color:#e9d5ff;">${escapeHtml(s.traveller_role_name)}</span>`
+          : "";
         return `
           <div class="token-wrap">
             ${shroud}
-            <div class="token-disc team-public ${deadCls} ${blockCls} ${selCls}">
+            <div class="token-disc ${teamCls} ${deadCls} ${blockCls} ${selCls}">
               <span class="token-seat-num" style="font-size:15px;">${s.seat_num}</span>
-              ${isMe ? `<span class="token-role-name" style="color:#86efac;">我</span>` : ""}
+              ${travTag || (isMe ? `<span class="token-role-name" style="color:#86efac;">我</span>` : "")}
               ${ghost}
               <span class="token-online-dot ${s.online ? "" : "offline"}"></span>
             </div>
@@ -272,7 +382,7 @@ function renderSquare(view) {
         <div class="seat-list-row ${s.alive ? "" : "is-dead"}">
           <div class="seat-mini-disc"><span class="mono" style="font-size:13px; color:var(--gold);">${s.seat_num}</span></div>
           <div class="seat-list-info">
-            <div class="seat-list-name">${escapeHtml(s.name)} ${s.seat_num === view.me.seat_num ? '<span class="badge ok" style="font-size:10px;">我</span>' : ""}</div>
+            <div class="seat-list-name">${escapeHtml(s.name)} ${s.seat_num === view.me.seat_num ? '<span class="badge ok" style="font-size:10px;">我</span>' : ""} ${s.is_traveller ? `<span class="badge traveller" style="font-size:10px;">${escapeHtml(s.traveller_role_name || "旅行者")}</span>` : ""}</div>
             <div class="seat-list-meta">
               <span>${s.alive ? "存活" : s.ghost_vote_used ? "死亡·无票" : "死亡·有幽灵票"}</span>
               <span>· ${s.online ? "在线" : "离线"}</span>
@@ -284,13 +394,101 @@ function renderSquare(view) {
         .join("")}
     </div>`;
   }
+
+  // Nomination history box in Town Square
+  const sqHist = document.getElementById("p-sq-history");
+  const hist = view.day_nominations_history || [];
+  const nomd = view.nominators_today || [];
+  const nomed = view.nominees_today || [];
+  if (view.phase === "day" && (hist.length || nomd.length || nomed.length)) {
+    sqHist.classList.remove("hidden");
+    sqHist.innerHTML = `
+      <div class="space-between" style="margin-bottom:6px;">
+        <strong style="font-size:13px;">今日提名记录</strong>
+        <span class="muted" style="font-size:11px;">已发起：${nomd.map((n) => `${n}号`).join("、") || "无"} · 被提名：${nomed.map((n) => `${n}号`).join("、") || "无"}</span>
+      </div>
+      <div class="nom-history-list">
+        ${hist
+          .map(
+            (h) => `<div class="nom-history-row">
+              <span><strong>${h.nominator}号 → ${h.nominee}号</strong></span>
+              <span class="muted">${h.yes_count}/${h.threshold} 票（${h.passed ? "上台" : h.tied ? "平票" : "未过"}）${h.yes_seats?.length ? ` · ${h.yes_seats.map((n) => `${n}号`).join(",")}` : ""}</span>
+            </div>`
+          )
+          .join("")}
+      </div>
+    `;
+  } else {
+    sqHist.classList.add("hidden");
+  }
 }
 
 function renderScriptRef(view) {
   const container = document.getElementById("p-script-list");
   if (!view.script || !view.script.roles) return;
+  const specials = [...(view.fabled || []), ...(view.loric || [])];
+  const jinxes = view.script.jinxes || [];
+  let headerHtml = "";
+  if (specials.length) {
+    headerHtml += `<div class="card-sub stack" style="margin-bottom:8px; gap:6px;">
+      <strong style="font-size:13px; color:var(--gold);">本局传奇 / 奇遇角色</strong>
+      ${specials
+        .map(
+          (sp) => `<div style="font-size:12px;"><span class="badge ${sp.team === "loric" ? "loric" : "gold"}" style="font-size:10px; padding:1px 6px;">${escapeHtml(sp.name)}</span> ${escapeHtml(sp.ability)}</div>`
+        )
+        .join("")}
+    </div>`;
+  }
+  if (jinxes.length) {
+    headerHtml += `<div class="card-sub stack" style="margin-bottom:8px; gap:6px; border-color:rgba(245,158,11,0.45);">
+      <strong style="font-size:13px; color:var(--warn);">本剧本相克规则（灯神 · ${jinxes.length} 条）</strong>
+      ${jinxes
+        .map(
+          (j) => `<div class="muted" style="font-size:12px;"><strong>${escapeHtml(j.role1_name || j.role1)} + ${escapeHtml(j.role2_name || j.role2)}：</strong>${escapeHtml(j.reason)}</div>`
+        )
+        .join("")}
+    </div>`;
+  }
+  if (scriptViewMode === "first" || scriptViewMode === "other") {
+    const order =
+      scriptViewMode === "first"
+        ? view.script.first_night_order || []
+        : view.script.other_night_order || [];
+    const roleMap = new Map(view.script.roles.map((r) => [r.id, r]));
+    container.innerHTML = headerHtml + order
+      .map((id, idx) => {
+        if (id === "__minion_info__") {
+          return `<div class="script-card">
+            <div class="script-card-icon team-minion"><strong>${idx + 1}</strong></div>
+            <div><strong>爪牙相认（7+人局）</strong><div class="muted" style="font-size:12px;">首夜爪牙彼此相认并得知恶魔是谁。</div></div>
+          </div>`;
+        }
+        if (id === "__demon_info__") {
+          return `<div class="script-card">
+            <div class="script-card-icon team-demon"><strong>${idx + 1}</strong></div>
+            <div><strong>恶魔信息（7+人局）</strong><div class="muted" style="font-size:12px;">恶魔得知爪牙座位与 3 个不在场善良身份。</div></div>
+          </div>`;
+        }
+        const r = roleMap.get(id);
+        if (!r) return "";
+        return `<div class="script-card">
+          <div class="script-card-icon team-${r.team}">${roleIcon(r.id, r.team, 22)}</div>
+          <div style="flex:1; min-width:0;">
+            <div class="row" style="margin-bottom:3px;">
+              <span class="badge gold" style="font-size:10px; padding:1px 6px;">${idx + 1}</span>
+              <strong style="font-size:15px;">${escapeHtml(r.name)}</strong>
+              <span class="badge ${teamBadgeClass(r.team)}" style="font-size:10px; padding:1px 6px;">${teamLabel(r.team)}</span>
+            </div>
+            <div class="muted" style="font-size:13px;">${escapeHtml(r.ability)}</div>
+          </div>
+        </div>`;
+      })
+      .join("");
+    return;
+  }
+
   const list = view.script.roles.filter((r) => scriptFilter === "all" || r.team === scriptFilter);
-  container.innerHTML = list
+  container.innerHTML = headerHtml + list
     .map(
       (r) => `
     <div class="script-card">
@@ -310,14 +508,35 @@ function renderScriptRef(view) {
 }
 
 function renderNotes(view) {
-  const notes = loadNotes();
+  let notes = loadNotes();
+  // Auto-migrate notes if seat numbers shifted during setup reorder
+  let migrated = false;
+  const nameToSeat = new Map(view.seats.map((s) => [s.name, String(s.seat_num)]));
+  const nextNotes = { ...notes };
+  for (const s of view.seats) {
+    const curKey = String(s.seat_num);
+    const curNote = notes[curKey];
+    if (curNote && curNote.seatName && curNote.seatName !== s.name) {
+      const movedTo = nameToSeat.get(curNote.seatName);
+      if (movedTo && (!notes[movedTo] || notes[movedTo].seatName !== curNote.seatName)) {
+        nextNotes[movedTo] = { ...curNote };
+        if (nextNotes[curKey] === curNote) delete nextNotes[curKey];
+        migrated = true;
+      }
+    }
+  }
+  if (migrated) {
+    notes = nextNotes;
+    saveNotes(notes);
+  }
+
   const roles = (view.script && view.script.roles) || [];
   const container = document.getElementById("p-notes-list");
   container.innerHTML = view.seats
     .map((s) => {
       const n = notes[s.seat_num] || { side: "unknown", guess: "", text: "" };
       return `
-        <div class="card-sub stack" style="gap:8px;" data-note-seat="${s.seat_num}">
+        <div class="card-sub stack" style="gap:8px;" data-note-seat="${s.seat_num}" data-note-name="${escapeHtml(s.name)}">
           <div class="space-between">
             <strong><span style="color:var(--gold);">#${s.seat_num}</span> ${escapeHtml(s.name)}</strong>
             <div class="segmented" style="padding:2px;">
@@ -344,10 +563,12 @@ function renderNotes(view) {
 
   container.querySelectorAll("[data-note-seat]").forEach((row) => {
     const sn = row.dataset.noteSeat;
+    const seatName = row.dataset.noteName;
     const persist = (sideOverride = null) => {
       const all = loadNotes();
       const prev = all[sn] || { side: "unknown", guess: "", text: "" };
       all[sn] = {
+        seatName,
         side: sideOverride || prev.side,
         guess: row.querySelector(".note-guess").value,
         text: row.querySelector(".note-text").value,
@@ -377,6 +598,7 @@ function render(view) {
   document.body.classList.toggle("night", view.phase === "night");
   document.getElementById("p-code-chip").textContent = view.code;
   document.getElementById("p-seat-title").textContent = `${view.me.seat_num}号 · ${view.me.name}`;
+  document.getElementById("p-rename-btn").classList.remove("hidden");
 
   const phaseEl = document.getElementById("p-phase");
   phaseEl.textContent = phaseLabel(view.phase, view.day_num, view.night_num);
@@ -387,12 +609,15 @@ function render(view) {
     view.phase === "night" &&
     ((view.me.current_choose && !view.me.current_choose.submitted) ||
       (view.me.current_info && !view.me.current_info.acknowledged));
+  const needsDayInfo =
+    view.phase !== "night" &&
+    Boolean(view.me.current_info && !view.me.current_info.acknowledged);
   const needsVote =
     view.settings.vote_mode === "phone" &&
     view.active_nomination &&
     view.active_nomination.open &&
     view.me.my_vote === null;
-  document.getElementById("p-home-dot").classList.toggle("hidden", !(needsNightAct || needsVote));
+  document.getElementById("p-home-dot").classList.toggle("hidden", !(needsNightAct || needsDayInfo || needsVote));
 
   // Alive badge
   const aliveBadge = document.getElementById("p-alive-badge");
@@ -428,7 +653,10 @@ function render(view) {
       </div>
       <div style="text-align:center; margin-bottom:8px;">
         <div style="font-size:21px; font-weight:800;">${escapeHtml(ar.name)}</div>
-        <span class="badge ${teamBadgeClass(ar.team)}" style="margin-top:4px;">${teamLabel(ar.team)}</span>
+        <div class="row" style="justify-content:center; margin-top:4px; gap:6px;">
+          <span class="badge ${teamBadgeClass(ar.team)}">${teamLabel(ar.team)}</span>
+          ${view.me.alignment ? `<span class="badge ${view.me.alignment === "evil" ? "evil" : "ok"}">当前阵营：${view.me.alignment === "evil" ? "邪恶" : "善良"}</span>` : ""}
+        </div>
       </div>
       <div class="muted" style="text-align:center; font-size:14px; color:var(--text);">${escapeHtml(ar.ability)}</div>
     `;
@@ -446,40 +674,129 @@ function render(view) {
         <div style="padding:6px 0; border-bottom:1px solid var(--border-subtle);">
           <div class="muted" style="font-size:11px;">${escapeHtml(c.round_label)}</div>
           ${c.messages.map((m) => `<div>${escapeHtml(m)}</div>`).join("")}
+          ${c.extra && Array.isArray(c.extra.grimoire) ? renderGrimoireTable(c.extra.grimoire) : ""}
         </div>`
         )
         .join("")
     : `<div class="muted" style="text-align:center;">暂无记录</div>`;
   bindReveal(document.getElementById("p-history-reveal"));
 
-  // Phone voting card
-  const voteEl = document.getElementById("p-vote-card");
-  if (view.settings.vote_mode === "phone" && view.active_nomination && view.active_nomination.open) {
-    const nom = view.active_nomination;
-    const canVoteYes = view.me.alive || !view.me.ghost_vote_used;
-    const myVote = view.me.my_vote;
-    const pct = Math.min(100, Math.round((nom.yes_count / Math.max(1, nom.threshold)) * 100));
-    voteEl.classList.remove("hidden");
-    voteEl.innerHTML = `
-      <div class="space-between">
-        <strong>${uiIcon("hand", 15)} 投票：${nom.nominator}号 → ${nom.nominee}号</strong>
-        <span class="badge gold">${nom.yes_count} / ${nom.threshold}</span>
+  // Daytime / Setup private storyteller hint card
+  const dayInfoEl = document.getElementById("p-day-info");
+  const curInfo = view.me.current_info;
+  if (view.phase !== "night" && curInfo && !curInfo.acknowledged) {
+    if (lastInfoCardId !== curInfo.id) {
+      lastInfoCardId = curInfo.id;
+      vibrateCard();
+    }
+    dayInfoEl.classList.remove("hidden");
+    const extraDayHtml =
+      curInfo.extra && Array.isArray(curInfo.extra.grimoire)
+        ? renderGrimoireTable(curInfo.extra.grimoire)
+        : "";
+    dayInfoEl.innerHTML = `
+      <div class="space-between" style="margin-bottom:8px;">
+        <strong style="font-size:15px;">说书人提示卡</strong>
+        <span class="badge gold">${escapeHtml(curInfo.round_label || "提示")}</span>
       </div>
-      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;"></div></div>
-      <div class="row" style="margin-top:8px;">
-        <button type="button" id="p-vote-yes" class="primary lg" style="flex:1;" ${!canVoteYes ? "disabled" : ""}>赞成处决${myVote === true ? " ✓" : ""}</button>
-        <button type="button" id="p-vote-no" class="secondary lg" style="flex:1;">不投${myVote === false ? " ✓" : ""}</button>
+      <div id="p-day-info-reveal" class="reveal-box" style="margin-bottom:10px; min-height:96px;">
+        <div class="reveal-content">
+          ${curInfo.messages.map((m) => `<div style="margin-bottom:6px;">${escapeHtml(m)}</div>`).join("")}
+          ${extraDayHtml}
+        </div>
+        <div class="reveal-overlay">
+          <span>长按查看私密提示</span>
+        </div>
       </div>
+      <button type="button" id="p-day-ack-info" class="gold" style="width:100%;">我已知晓（存入历史）</button>
     `;
-    document.getElementById("p-vote-yes").addEventListener("click", () =>
-      socket.sendAction("cast_vote", { vote: true }).catch((e) => showToast(e.message))
-    );
-    document.getElementById("p-vote-no").addEventListener("click", () =>
-      socket.sendAction("cast_vote", { vote: false }).catch((e) => showToast(e.message))
-    );
+    bindReveal(document.getElementById("p-day-info-reveal"));
+    document.getElementById("p-day-ack-info").addEventListener("click", async () => {
+      try {
+        await socket.sendAction("ack_info", {});
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
   } else {
-    voteEl.classList.add("hidden");
+    dayInfoEl.classList.add("hidden");
   }
+
+  // Phone voting card (shown in both Identity & Square tabs)
+  const renderVoteCardInto = (el) => {
+    if (view.settings.vote_mode === "phone" && view.active_nomination && view.active_nomination.open) {
+      const nom = view.active_nomination;
+      const canVoteYes = view.me.alive || !view.me.ghost_vote_used;
+      const myVote = view.me.my_vote;
+      const pct = Math.min(100, Math.round((nom.yes_count / Math.max(1, nom.threshold)) * 100));
+      const order = nom.vote_order && nom.vote_order.length ? nom.vote_order : view.seats.map((s) => s.seat_num);
+      const yesSet = new Set(nom.yes_seats || []);
+      const orderedYes = order.filter((n) => yesSet.has(n));
+      const masterSeat = view.me.my_master_seat;
+      const masterTip = masterSeat
+        ? `<div class="badge ${yesSet.has(masterSeat) ? "ok" : "warn"}" style="margin-top:6px; white-space:normal;">你的主人是 #${masterSeat}（${yesSet.has(masterSeat) ? "主人已赞成，你可投票" : "主人尚未赞成"}）</div>`
+        : "";
+      const ghostTip = !canVoteYes
+        ? `<div class="muted" style="font-size:11px; margin-top:4px; color:var(--warn);">你的幽灵票已用尽，本轮只能选择不投</div>`
+        : "";
+      el.classList.remove("hidden");
+      el.innerHTML = `
+        <div class="space-between">
+          <strong>${uiIcon("hand", 15)} 投票：${nom.nominator}号 → ${nom.nominee}号</strong>
+          <span class="badge gold">${nom.yes_count} / ${nom.threshold}</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;"></div></div>
+        <div class="muted" style="font-size:12px;">已赞成：${orderedYes.length ? orderedYes.map((n) => `${n}号`).join("、") : "暂无"}</div>
+        ${masterTip}
+        ${ghostTip}
+        <div class="row" style="margin-top:8px;">
+          <button type="button" class="primary lg js-vote-yes" style="flex:1;" ${!canVoteYes ? "disabled" : ""}>赞成处决${myVote === true ? " ✓" : ""}</button>
+          <button type="button" class="secondary lg js-vote-no" style="flex:1;">不投${myVote === false ? " ✓" : ""}</button>
+        </div>
+      `;
+      el.querySelector(".js-vote-yes").addEventListener("click", () =>
+        socket.sendAction("cast_vote", { vote: true }).catch((e) => showToast(e.message))
+      );
+      el.querySelector(".js-vote-no").addEventListener("click", () =>
+        socket.sendAction("cast_vote", { vote: false }).catch((e) => showToast(e.message))
+      );
+    } else {
+      el.classList.add("hidden");
+    }
+  };
+  renderVoteCardInto(document.getElementById("p-vote-card"));
+  renderVoteCardInto(document.getElementById("p-sq-vote-card"));
+
+  const renderExileCardInto = (el) => {
+    const ex = view.active_exile;
+    if (ex && ex.open) {
+      const yesSet = new Set(ex.yes_seats || []);
+      const myExVote = view.me.my_exile_vote;
+      el.classList.remove("hidden");
+      el.innerHTML = `
+        <div class="space-between">
+          <strong style="color:#e9d5ff;">流放投票：旅行者 #${ex.target_seat} ${escapeHtml(ex.target_name || "")}</strong>
+          <span class="badge traveller">${yesSet.size} / ${ex.threshold}</span>
+        </div>
+        <div class="muted" style="font-size:11px; margin-top:4px;">死活皆可投 · 不消耗幽灵票 · 不占每日处决</div>
+        <div class="row" style="margin-top:8px;">
+          <button type="button" class="primary lg js-exile-yes" style="flex:1;">赞成流放${myExVote === true ? " ✓" : ""}</button>
+          <button type="button" class="secondary lg js-exile-no" style="flex:1;">不投${myExVote === false ? " ✓" : ""}</button>
+        </div>
+      `;
+      el.querySelector(".js-exile-yes").addEventListener("click", () =>
+        socket.sendAction("cast_exile_vote", { vote: true }).catch((e) => showToast(e.message))
+      );
+      el.querySelector(".js-exile-no").addEventListener("click", () =>
+        socket.sendAction("cast_exile_vote", { vote: false }).catch((e) => showToast(e.message))
+      );
+    } else {
+      el.classList.add("hidden");
+    }
+  };
+  renderExileCardInto(document.getElementById("p-exile-card"));
+  renderExileCardInto(document.getElementById("p-sq-exile-card"));
+  updatePlayerTimer();
 
   // Endgame reveal
   const endEl = document.getElementById("p-end-reveal");
@@ -532,6 +849,7 @@ function startSocket() {
       localStorage.removeItem(TOKEN_KEY);
       document.getElementById("p-main").classList.add("hidden");
       document.getElementById("p-bottom-nav").classList.add("hidden");
+      document.getElementById("p-rename-btn").classList.add("hidden");
       document.getElementById("p-join-card").classList.remove("hidden");
       loadPublicMeta();
       showToast(msg);
@@ -543,10 +861,13 @@ document.getElementById("p-join-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = document.getElementById("p-name").value.trim();
   if (!name) return;
+  const seatVal = document.getElementById("p-seat-select").value;
+  const body = { name };
+  if (seatVal) body.seat_num = Number(seatVal);
   try {
     const res = await apiFetch(`/api/v1/rooms/${encodeURIComponent(code)}/join`, {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(body),
     });
     localStorage.setItem(TOKEN_KEY, res.player_token);
     startSocket();

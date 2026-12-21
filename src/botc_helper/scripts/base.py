@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from botc_helper.models.script import RoleDef, ScriptDefinition
+from botc_helper.models.script import JinxDef, RoleDef, ScriptDefinition
 
 if TYPE_CHECKING:
     from botc_helper.models.room import ChoosePrompt, Seat
@@ -112,28 +112,90 @@ def _normalize_id(raw_id: str) -> str:
     return re.sub(r"[^a-z0-9_]", "_", raw_id.strip().lower()).strip("_")
 
 
+def load_catalog_roles(catalog_dir: Path | None) -> dict[str, RoleDef]:
+    """Load official Chinese role metadata dictionary."""
+    roles: dict[str, RoleDef] = {}
+    if not catalog_dir:
+        return roles
+    path = catalog_dir / "roles_zh.json"
+    if not path.exists():
+        return roles
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            cleaned = {k: v for k, v in item.items() if k in RoleDef.model_fields}
+            role = RoleDef.model_validate(cleaned)
+            roles[role.id] = role
+    return roles
+
+
+def load_catalog_jinxes(catalog_dir: Path | None) -> list[JinxDef]:
+    """Load official jinx definitions."""
+    jinxes: list[JinxDef] = []
+    if not catalog_dir:
+        return jinxes
+    path = catalog_dir / "jinxes_zh.json"
+    if not path.exists():
+        return jinxes
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get("role1") and item.get("role2"):
+                jinxes.append(JinxDef.model_validate(item))
+    return jinxes
+
+
+def detect_jinxes(
+    roles: list[RoleDef],
+    jinx_catalog: list[JinxDef],
+    role_names: dict[str, str] | None = None,
+) -> list[JinxDef]:
+    """Detect all jinxes triggered by the given script's role set."""
+    if not jinx_catalog:
+        return []
+    in_script = {r.id for r in roles}
+    names = role_names or {}
+    for r in roles:
+        names[r.id] = r.name
+    matched: list[JinxDef] = []
+    for j in jinx_catalog:
+        if j.role1 in in_script and j.role2 in in_script:
+            matched.append(
+                JinxDef(
+                    role1=j.role1,
+                    role2=j.role2,
+                    reason=j.reason,
+                    role1_name=names.get(j.role1, j.role1),
+                    role2_name=names.get(j.role2, j.role2),
+                )
+            )
+    return matched
+
+
 def parse_script_payload(
     raw: Any,
     fallback_id: str,
     role_library: dict[str, RoleDef] | None = None,
+    jinx_catalog: list[JinxDef] | None = None,
 ) -> ScriptDefinition:
     """Parse either native ScriptDefinition JSON or official script tool list JSON."""
     if isinstance(raw, dict):
-        return ScriptDefinition.model_validate(raw)
+        script = ScriptDefinition.model_validate(raw)
+        if jinx_catalog and not script.jinxes:
+            script.jinxes = detect_jinxes(script.roles, jinx_catalog)
+        return script
 
     if isinstance(raw, list):
         lib = role_library or {}
         meta_name = fallback_id
         meta_id = fallback_id
         roles: list[RoleDef] = []
-        first_order: list[str] = []
-        other_order: list[str] = []
 
         for item in raw:
             if isinstance(item, dict) and item.get("id") == "_meta":
                 meta_name = str(item.get("name") or fallback_id)
-                if item.get("author") and not item.get("id_override"):
-                    pass
                 continue
 
             if isinstance(item, str):
@@ -144,7 +206,21 @@ def parse_script_payload(
                 roles.append(role_def)
             elif isinstance(item, dict):
                 if "name" in item and "team" in item and "ability" in item:
-                    role_def = RoleDef.model_validate(item)
+                    fn_num = item.get("firstNight")
+                    on_num = item.get("otherNight")
+                    data = dict(item)
+                    if isinstance(fn_num, (int, float)) and "first_night" not in data:
+                        data["first_night"] = fn_num > 0
+                        data["first_night_pos"] = int(fn_num)
+                    if isinstance(on_num, (int, float)) and "other_night" not in data:
+                        data["other_night"] = on_num > 0
+                        data["other_night_pos"] = int(on_num)
+                    if "firstNightReminder" in data and "first_night_reminder" not in data:
+                        data["first_night_reminder"] = str(data.get("firstNightReminder") or "")
+                    if "otherNightReminder" in data and "other_night_reminder" not in data:
+                        data["other_night_reminder"] = str(data.get("otherNightReminder") or "")
+                    cleaned = {k: v for k, v in data.items() if k in RoleDef.model_fields}
+                    role_def = RoleDef.model_validate(cleaned)
                     roles.append(role_def)
                 elif "id" in item:
                     rid = _normalize_id(str(item["id"]))
@@ -160,30 +236,55 @@ def parse_script_payload(
         if not roles:
             raise ValueError("剧本中不包含任何有效角色")
 
-        first_order = [r.id for r in roles if r.first_night]
-        other_order = [r.id for r in roles if r.other_night]
+        fn_roles = sorted(
+            [r for r in roles if r.first_night],
+            key=lambda r: (r.first_night_pos or 999),
+        )
+        on_roles = sorted(
+            [r for r in roles if r.other_night],
+            key=lambda r: (r.other_night_pos or 999),
+        )
+        first_order = [r.id for r in fn_roles]
+        has_minion = any(r.team == "minion" for r in roles)
+        has_demon = any(r.team == "demon" for r in roles)
+        if has_demon and "__demon_info__" not in first_order:
+            first_order.insert(0, "__demon_info__")
+        if has_minion and "__minion_info__" not in first_order:
+            first_order.insert(0, "__minion_info__")
+        other_order = [r.id for r in on_roles]
+        jinxes = detect_jinxes(roles, jinx_catalog or [])
         return ScriptDefinition(
             id=meta_id,
             name=meta_name,
             roles=roles,
             first_night_order=first_order,
             other_night_order=other_order,
+            jinxes=jinxes,
         )
 
     raise ValueError("剧本 JSON 必须是对象或官方列表格式")
 
 
 def load_all_scripts(
-    scripts_dir: Path, custom_scripts_dir: Path | None = None
+    scripts_dir: Path,
+    custom_scripts_dir: Path | None = None,
+    catalog_dir: Path | None = None,
 ) -> dict[str, ScriptDefinition]:
-    """Load built-in and custom scripts from disk."""
+    """Load built-in and custom scripts from disk with catalog/jinx support."""
     scripts: dict[str, ScriptDefinition] = {}
-    role_library: dict[str, RoleDef] = {}
+    role_library: dict[str, RoleDef] = load_catalog_roles(catalog_dir)
+    jinx_catalog: list[JinxDef] = load_catalog_jinxes(catalog_dir)
 
     if scripts_dir.exists():
         for path in sorted(scripts_dir.glob("*.json")):
             raw = json.loads(path.read_text(encoding="utf-8"))
-            script = parse_script_payload(raw, fallback_id=path.stem)
+            script = parse_script_payload(
+                raw,
+                fallback_id=path.stem,
+                role_library=role_library,
+                jinx_catalog=jinx_catalog,
+            )
+            script.builtin = True
             scripts[script.id] = script
             for role in script.roles:
                 role_library[role.id] = role
@@ -192,8 +293,12 @@ def load_all_scripts(
         for path in sorted(custom_scripts_dir.glob("*.json")):
             raw = json.loads(path.read_text(encoding="utf-8"))
             script = parse_script_payload(
-                raw, fallback_id=path.stem, role_library=role_library
+                raw,
+                fallback_id=path.stem,
+                role_library=role_library,
+                jinx_catalog=jinx_catalog,
             )
+            script.builtin = False
             scripts[script.id] = script
             for role in script.roles:
                 role_library[role.id] = role
@@ -205,9 +310,10 @@ def load_script(
     script_id: str,
     scripts_dir: Path,
     custom_scripts_dir: Path | None = None,
+    catalog_dir: Path | None = None,
 ) -> ScriptDefinition:
     """Load a single script by id."""
-    scripts = load_all_scripts(scripts_dir, custom_scripts_dir)
+    scripts = load_all_scripts(scripts_dir, custom_scripts_dir, catalog_dir)
     if script_id not in scripts:
         raise KeyError(f"未找到剧本: {script_id}")
     return scripts[script_id]

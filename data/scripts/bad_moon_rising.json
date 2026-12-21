@@ -1,0 +1,413 @@
+{
+  "id": "bad_moon_rising",
+  "name": "黯月初升",
+  "first_night_order": [
+    "__minion_info__",
+    "__demon_info__",
+    "lunatic",
+    "sailor",
+    "courtier",
+    "godfather",
+    "devils_advocate",
+    "pukka",
+    "grandmother",
+    "chambermaid"
+  ],
+  "other_night_order": [
+    "sailor",
+    "innkeeper",
+    "courtier",
+    "gambler",
+    "devils_advocate",
+    "lunatic",
+    "exorcist",
+    "zombuul",
+    "pukka",
+    "shabaloth",
+    "po",
+    "assassin",
+    "godfather",
+    "professor",
+    "gossip",
+    "tinker",
+    "moonchild",
+    "grandmother",
+    "chambermaid"
+  ],
+  "roles": [
+    {
+      "id": "grandmother",
+      "name": "祖母",
+      "team": "townsfolk",
+      "ability": "在你的首个夜晚，你会得知一名善良玩家和他的角色。如果恶魔杀死了他，你也会死亡。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 40,
+      "other_night_pos": 51,
+      "first_night_reminder": "向祖母展示一名善良玩家及其角色，放置「孙子」标记。",
+      "other_night_reminder": "如果孙子被恶魔杀死，祖母也死亡。",
+      "reminders": [
+        "孙子",
+        "死亡"
+      ]
+    },
+    {
+      "id": "sailor",
+      "name": "水手",
+      "team": "townsfolk",
+      "ability": "每个夜晚，你要选择一名存活的玩家：你或他之一醉酒直到下个黄昏。你不会死亡。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 11,
+      "other_night_pos": 4,
+      "first_night_reminder": "水手选择一名存活玩家，让水手或目标之一醉酒。",
+      "other_night_reminder": "水手选择一名存活玩家，让水手或目标之一醉酒。",
+      "reminders": [
+        "醉酒"
+      ]
+    },
+    {
+      "id": "chambermaid",
+      "name": "侍女",
+      "team": "townsfolk",
+      "ability": "每个夜晚，你要选择除你以外的两名存活的玩家：你会得知他们中有几人在当晚因其自身能力而被唤醒。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 50,
+      "other_night_pos": 70,
+      "first_night_reminder": "侍女选择除自己外两名存活玩家，告知有几人在今晚因自身能力被唤醒。",
+      "other_night_reminder": "侍女选择除自己外两名存活玩家，告知有几人在今晚因自身能力被唤醒。",
+      "reminders": []
+    },
+    {
+      "id": "exorcist",
+      "name": "驱魔人",
+      "team": "townsfolk",
+      "ability": "每个夜晚*，你要选择一名玩家（与上个夜晚不同）：如果你选中了恶魔，他会得知你是驱魔人，但他今晚不会行动。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 22,
+      "other_night_reminder": "驱魔人选择与昨晚不同的玩家；若选中恶魔，告知恶魔驱魔人是谁并跳过恶魔行动。",
+      "reminders": [
+        "被选择"
+      ]
+    },
+    {
+      "id": "innkeeper",
+      "name": "旅店老板",
+      "team": "townsfolk",
+      "ability": "每个夜晚*，你要选择两名玩家：他们当晚不会死亡，但其中一人会醉酒到下个黄昏。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 9,
+      "first_night_reminder": "",
+      "other_night_reminder": "旅店老板选择两名玩家放置「被保护」，并选择其中一人放置「醉酒」。",
+      "reminders": [
+        "被保护",
+        "醉酒"
+      ]
+    },
+    {
+      "id": "gambler",
+      "name": "赌徒",
+      "team": "townsfolk",
+      "ability": "每个夜晚*，你要选择一名玩家并猜测该玩家的角色：如果你猜错了，你会死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 11,
+      "other_night_reminder": "赌徒选择一名玩家并猜测其角色；若猜错，赌徒死亡。",
+      "reminders": [
+        "死亡"
+      ]
+    },
+    {
+      "id": "gossip",
+      "name": "造谣者",
+      "team": "townsfolk",
+      "ability": "每个白天，你可以公开发表一个声明。如果该声明正确，在当晚会有一名玩家死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 47,
+      "first_night_reminder": "",
+      "other_night_reminder": "如果造谣者白天的公开声明为真，选择一名玩家在今晚死亡。",
+      "reminders": [
+        "死亡"
+      ]
+    },
+    {
+      "id": "courtier",
+      "name": "侍臣",
+      "team": "townsfolk",
+      "ability": "每局游戏限一次，在夜晚时，你可以选择一个角色：如果该角色在场，该角色之一从当晚开始醉酒三天三夜。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 19,
+      "other_night_pos": 10,
+      "first_night_reminder": "侍臣可选择一个角色令其醉酒三天三夜。",
+      "other_night_reminder": "若未用技能，侍臣可选择一个角色令其醉酒三天三夜。",
+      "reminders": [
+        "醉酒1",
+        "醉酒2",
+        "醉酒3",
+        "已用技能"
+      ]
+    },
+    {
+      "id": "professor",
+      "name": "教授",
+      "team": "townsfolk",
+      "ability": "每局游戏限一次，在夜晚时*，你可以选择一名死亡的玩家：如果他是镇民，你会将他起死回生。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 45,
+      "first_night_reminder": "",
+      "other_night_reminder": "教授可选择一名死亡玩家；若是镇民则复活他。",
+      "reminders": [
+        "已用技能",
+        "复活"
+      ]
+    },
+    {
+      "id": "minstrel",
+      "name": "吟游诗人",
+      "team": "townsfolk",
+      "ability": "当一名爪牙死于处决时，除了你和旅行者以外的所有其他玩家醉酒直到明天黄昏。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_pos": 0,
+      "other_night_pos": 0,
+      "reminders": [
+        "全员醉酒"
+      ]
+    },
+    {
+      "id": "tea_lady",
+      "name": "茶艺师",
+      "team": "townsfolk",
+      "ability": "如果与你邻近的两名存活的玩家是善良的，他们不会死亡。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_pos": 0,
+      "other_night_pos": 0,
+      "reminders": [
+        "不会死亡"
+      ]
+    },
+    {
+      "id": "pacifist",
+      "name": "和平主义者",
+      "team": "townsfolk",
+      "ability": "被处决的善良玩家可能不会死亡。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_pos": 0,
+      "other_night_pos": 0,
+      "reminders": []
+    },
+    {
+      "id": "fool",
+      "name": "弄臣",
+      "team": "townsfolk",
+      "ability": "当你首次将要死亡时，你不会死亡。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_pos": 0,
+      "other_night_pos": 0,
+      "reminders": [
+        "已用技能"
+      ]
+    },
+    {
+      "id": "goon",
+      "name": "莽夫",
+      "team": "outsider",
+      "ability": "每个夜晚，首个使用其自身能力选择了你的玩家会醉酒直到下个黄昏。你会转变为他的阵营。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_pos": 0,
+      "other_night_pos": 0,
+      "reminders": [
+        "醉酒"
+      ]
+    },
+    {
+      "id": "lunatic",
+      "name": "疯子",
+      "team": "outsider",
+      "ability": "你以为你是一个恶魔，但其实你不是。恶魔知道疯子是谁以及疯子在每个夜晚选择了哪些玩家。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 7,
+      "other_night_pos": 21,
+      "first_night_reminder": "向疯子展示假爪牙与假不在场身份；将疯子信息告知真恶魔。",
+      "other_night_reminder": "疯子选择攻击目标，告知真恶魔。",
+      "reminders": [
+        "攻击1",
+        "攻击2",
+        "攻击3"
+      ]
+    },
+    {
+      "id": "tinker",
+      "name": "修补匠",
+      "team": "outsider",
+      "ability": "你随时可能死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 48,
+      "first_night_reminder": "",
+      "other_night_reminder": "说书人可决定今晚修补匠死亡。",
+      "reminders": [
+        "死亡"
+      ]
+    },
+    {
+      "id": "moonchild",
+      "name": "月之子",
+      "team": "outsider",
+      "ability": "当你得知你死亡时，你要公开选择一名存活的玩家。如果他是善良的，在当晚他会死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 49,
+      "first_night_reminder": "",
+      "other_night_reminder": "如果月之子死亡且选中的是善良玩家，今晚该玩家死亡。",
+      "reminders": [
+        "死亡"
+      ]
+    },
+    {
+      "id": "godfather",
+      "name": "教父",
+      "team": "minion",
+      "ability": "在你的首个夜晚，你会得知有哪些外来者角色在场。如果有外来者在白天死亡，你会在当晚被唤醒并且你要选择一名玩家：他死亡。[-1或+1外来者]",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 21,
+      "other_night_pos": 38,
+      "first_night_reminder": "告知教父本局有哪些外来者角色在场。",
+      "other_night_reminder": "若今天有外来者死亡，唤醒教父选择一名玩家击杀。",
+      "reminders": [
+        "今日死亡",
+        "死亡"
+      ],
+      "setup_modifier": {
+        "outsider": 1,
+        "townsfolk": -1
+      }
+    },
+    {
+      "id": "devils_advocate",
+      "name": "魔鬼代言人",
+      "team": "minion",
+      "ability": "每个夜晚，你要选择一名存活的玩家（与上个夜晚不同）：如果明天白天他被处决，他不会死亡。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 22,
+      "other_night_pos": 14,
+      "first_night_reminder": "魔鬼代言人选择一名存活玩家，明天白天处决不死。",
+      "other_night_reminder": "魔鬼代言人选择与昨晚不同的存活玩家，明天白天处决不死。",
+      "reminders": [
+        "免死"
+      ]
+    },
+    {
+      "id": "assassin",
+      "name": "刺客",
+      "team": "minion",
+      "ability": "每局游戏限一次，在夜晚时*，你可以选择一名玩家：他死亡，即使因为任何原因让他不会死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 37,
+      "first_night_reminder": "",
+      "other_night_reminder": "刺客可发动一次无视保护的击杀。",
+      "reminders": [
+        "死亡",
+        "已用技能"
+      ]
+    },
+    {
+      "id": "mastermind",
+      "name": "主谋",
+      "team": "minion",
+      "ability": "如果恶魔死于处决（且因此导致游戏结束），再额外进行一个夜晚和一个白天。在那个白天如果有玩家被处决，他的阵营落败。",
+      "first_night": false,
+      "other_night": false,
+      "first_night_pos": 0,
+      "other_night_pos": 0,
+      "reminders": []
+    },
+    {
+      "id": "zombuul",
+      "name": "僵怖",
+      "team": "demon",
+      "ability": "每个夜晚*，如果今天白天没有人死亡，你会被唤醒并要选择一名玩家：他死亡。当你首次死亡时，你仍存活，但会被当作死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 25,
+      "first_night_reminder": "",
+      "other_night_reminder": "若今日白天无人死亡，唤醒僵怖选择一名玩家击杀。",
+      "reminders": [
+        "假死",
+        "今日死亡",
+        "死亡"
+      ]
+    },
+    {
+      "id": "pukka",
+      "name": "普卡",
+      "team": "demon",
+      "ability": "每个夜晚，你要选择一名玩家：他中毒。上个因你的能力中毒的玩家会死亡并恢复健康。",
+      "first_night": true,
+      "other_night": true,
+      "first_night_pos": 28,
+      "other_night_pos": 26,
+      "first_night_reminder": "普卡选择一名玩家令其中毒。",
+      "other_night_reminder": "上轮被普卡下毒的玩家死亡，普卡再选一名新玩家中毒。",
+      "reminders": [
+        "中毒",
+        "死亡"
+      ]
+    },
+    {
+      "id": "shabaloth",
+      "name": "沙巴洛斯",
+      "team": "demon",
+      "ability": "每个夜晚*，你要选择两名玩家：他们死亡。你上个夜晚选择且当前死亡的玩家之一可能会被你反刍。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 27,
+      "first_night_reminder": "",
+      "other_night_reminder": "可先决定是否反刍昨晚死亡的一名玩家；沙巴洛斯再选两名玩家击杀。",
+      "reminders": [
+        "死亡",
+        "存活"
+      ]
+    },
+    {
+      "id": "po",
+      "name": "珀",
+      "team": "demon",
+      "ability": "每个夜晚*，你可以选择一名玩家：他死亡。如果你上次选择时没有选择任何玩家，当晚你要选择三名玩家：他们死亡。",
+      "first_night": false,
+      "other_night": true,
+      "first_night_pos": 0,
+      "other_night_pos": 28,
+      "first_night_reminder": "",
+      "other_night_reminder": "珀可选择蓄力（不选人）或击杀1人；若上晚蓄力则今晚击杀3人。",
+      "reminders": [
+        "死亡",
+        "蓄力"
+      ]
+    }
+  ]
+}

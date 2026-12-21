@@ -43,6 +43,11 @@ class PoisonerHandler(RoleHandler):
                 for r in s.reminders
             )
         ]
+        if ctx.is_impaired(seat):
+            return DecisionEffect(
+                remove_reminders=removals,
+                notes=["投毒者处于中毒/醉酒状态，今晚下毒无效"],
+            )
         return DecisionEffect(
             remove_reminders=removals,
             add_reminders=[(choices[0], "poisoner", "中毒", True)],
@@ -75,6 +80,8 @@ class SpyHandler(RoleHandler):
                     "seat_num": s.seat_num,
                     "name": s.name,
                     "role_name": role_name,
+                    "alive": s.alive,
+                    "ghost_vote_used": s.ghost_vote_used,
                     "reminders": [r.label for r in s.reminders],
                 }
             )

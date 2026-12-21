@@ -242,3 +242,64 @@ def test_cold_reload_from_json(tmp_path: Path):
         )
         assert st_state.status_code == 200
         assert len(st_state.json()["seats"]) == 5
+
+
+def test_reset_game_midgame_set_role_and_private_card(client: TestClient):
+    code, st_token, players = _create_room_with_players(client, count=5)
+    roles = ["washerwoman", "empath", "soldier", "poisoner", "imp"]
+    for idx, rid in enumerate(roles, start=1):
+        client.post(
+            f"/api/v1/rooms/{code}/actions",
+            headers={"X-ST-Token": st_token},
+            json={"action": "set_role", "payload": {"seat_num": idx, "role_id": rid}},
+        )
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "deal"})
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "start_night"})
+
+    # Mid-game set_role works and refreshes night queue
+    r_mid = client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "set_role", "payload": {"seat_num": 3, "role_id": "chef"}},
+    )
+    assert r_mid.status_code == 200
+    st = client.get(f"/api/v1/rooms/{code}/state", headers={"X-ST-Token": st_token}).json()
+    assert any(s["role_id"] == "chef" and s["seat_num"] == 3 for s in st["night_queue"])
+
+    # Send private card in daytime
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "start_dawn"})
+    client.post(f"/api/v1/rooms/{code}/actions", headers={"X-ST-Token": st_token}, json={"action": "announce_dawn"})
+    r_card = client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "send_private_card", "payload": {"seat_num": 1, "text": "你是：洗衣妇"}},
+    )
+    assert r_card.status_code == 200
+    pv1 = client.get(
+        f"/api/v1/rooms/{code}/state",
+        headers={"X-Player-Token": players[0]["player_token"]},
+    ).json()
+    assert pv1["me"]["current_info"]["messages"] == ["你是：洗衣妇"]
+    r_ack = client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-Player-Token": players[0]["player_token"]},
+        json={"action": "ack_info"},
+    )
+    assert r_ack.status_code == 200
+
+    # Reset game preserves players & tokens and resets roles/phase
+    r_reset = client.post(
+        f"/api/v1/rooms/{code}/actions",
+        headers={"X-ST-Token": st_token},
+        json={"action": "reset_game"},
+    )
+    assert r_reset.status_code == 200
+    st_after = client.get(f"/api/v1/rooms/{code}/state", headers={"X-ST-Token": st_token}).json()
+    assert st_after["phase"] == "lobby"
+    assert len(st_after["seats"]) == 5
+    assert all(s["bound"] and s["role_id"] is None and s["alive"] for s in st_after["seats"])
+    pv1_after = client.get(
+        f"/api/v1/rooms/{code}/state",
+        headers={"X-Player-Token": players[0]["player_token"]},
+    ).json()
+    assert pv1_after["me"]["seat_num"] == 1

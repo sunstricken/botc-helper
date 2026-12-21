@@ -18,7 +18,7 @@ document.getElementById("ico-vote-phone").innerHTML = uiIcon("idcard", 20);
 document.getElementById("ico-more-chev").innerHTML = uiIcon("chevron", 15);
 document.getElementById("ico-create-btn").innerHTML = uiIcon("grimoire", 18);
 document.getElementById("ico-recover-btn").innerHTML = uiIcon("key", 18);
-document.getElementById("btn-open-upload").innerHTML = uiIcon("upload", 18);
+document.getElementById("ico-upload-btn").innerHTML = uiIcon("upload", 15);
 document.getElementById("ico-upload-title").innerHTML = uiIcon("upload", 18);
 document.getElementById("btn-close-upload").innerHTML = uiIcon("close", 18);
 
@@ -99,30 +99,83 @@ async function loadScripts(selectId = null) {
     for (const s of scriptsCache) {
       const opt = document.createElement("option");
       opt.value = s.id;
-      opt.textContent = `${s.name}（${s.role_count} 角色）`;
+      const extra = s.jinx_count ? ` · ${s.jinx_count} 相克` : "";
+      opt.textContent = `${s.name}（${s.role_count} 角色${extra}）`;
       sel.appendChild(opt);
     }
     if (selectId) sel.value = selectId;
+    renderCustomScriptList();
   } catch (err) {
     showToast(err.message);
   }
 }
 
-document.getElementById("join-form").addEventListener("submit", (e) => {
+function renderCustomScriptList() {
+  const box = document.getElementById("custom-script-list");
+  if (!box) return;
+  const custom = scriptsCache.filter((s) => !s.builtin);
+  if (!custom.length) {
+    box.innerHTML = `<div class="muted" style="font-size:12px;">暂无自定义剧本</div>`;
+    return;
+  }
+  box.innerHTML = custom
+    .map(
+      (s) => `
+      <div class="card-sub space-between" style="padding:8px 10px;">
+        <div style="min-width:0;">
+          <strong style="font-size:13px;">${escapeHtml(s.name)}</strong>
+          <div class="muted" style="font-size:11px;">${escapeHtml(s.id)} · ${s.role_count} 角色${s.jinx_count ? ` · ${s.jinx_count} 相克` : ""}</div>
+        </div>
+        <button type="button" class="primary sm" data-del-script="${escapeHtml(s.id)}">删除</button>
+      </div>`
+    )
+    .join("");
+  box.querySelectorAll("[data-del-script]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.delScript;
+      if (!window.confirm(`确定删除自定义剧本「${id}」吗？`)) return;
+      try {
+        await apiFetch(`/api/v1/scripts/${encodeURIComponent(id)}`, { method: "DELETE" });
+        showToast(`已删除剧本 ${id}`);
+        await loadScripts();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+}
+
+async function verifyRoomExists(code) {
+  if (!/^[A-Z0-9]{6}$/.test(code)) {
+    showToast("请输入有效的 6 位房间码");
+    return false;
+  }
+  try {
+    await apiFetch(`/api/v1/rooms/${encodeURIComponent(code)}/public`);
+    return true;
+  } catch (err) {
+    showToast(err.message || "房间不存在或已归档");
+    return false;
+  }
+}
+
+document.getElementById("join-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const code = document.getElementById("join-code").value.trim().toUpperCase();
   if (!code) return;
+  if (!(await verifyRoomExists(code))) return;
   saveRecentRoom({ code, role: "player" });
   window.location.href = apiUrl(`/r/${encodeURIComponent(code)}/play`);
 });
 
-document.getElementById("open-board-btn").addEventListener("click", () => {
+document.getElementById("open-board-btn").addEventListener("click", async () => {
   const code = document.getElementById("join-code").value.trim().toUpperCase();
   if (!code) {
     showToast("请先输入 6 位房间码");
     document.getElementById("join-code").focus();
     return;
   }
+  if (!(await verifyRoomExists(code))) return;
   saveRecentRoom({ code, role: "board" });
   window.location.href = apiUrl(`/r/${encodeURIComponent(code)}/board`);
 });

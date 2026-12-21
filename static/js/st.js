@@ -36,6 +36,13 @@ const PRESET_REMINDERS = [
   { label: "已用技能", role_id: "custom", single_round: false },
 ];
 
+const PRIVATE_CARD_TEMPLATES = [
+  { label: "你是…", text: "你是：" },
+  { label: "该玩家是…", text: "该玩家是：" },
+  { label: "不在场角色", text: "这些角色不在场：" },
+  { label: "被能力选中", text: "这个能力选择了你：" },
+];
+
 let socket = null;
 let latestView = null;
 let selectedBase = "";
@@ -47,8 +54,20 @@ let offlineVoteYes = new Set();
 let nightDraftKey = "";
 let nightDraftText = "";
 let nightDraftMode = "default"; // "true" | "false" | "alt"
+let nightDraftStepId = "";
+let nightManualChoices = [];
+let nightBounceTarget = "";
+let nightIncludeGrimoire = null;
+let nomForce = false;
+let rotationDeg = localStorage.getItem("botc.st.rotate") === "180" ? 180 : 0;
+let stTimerHandle = null;
 
 // Inject static header/nav icons
+document.getElementById("btn-undo").innerHTML = uiIcon("undo", 18);
+document.getElementById("btn-rotate-board").innerHTML = uiIcon("rotate", 18);
+document.getElementById("btn-rotate-board").classList.toggle("active", rotationDeg === 180);
+document.getElementById("btn-privacy-mask").innerHTML = uiIcon("eyeOff", 18);
+document.getElementById("st-privacy-ico").innerHTML = uiIcon("eyeOff", 48);
 document.getElementById("btn-toggle-view").innerHTML = uiIcon("list", 18);
 document.getElementById("btn-open-qr").innerHTML = uiIcon("qr", 18);
 document.getElementById("btn-open-settings").innerHTML = uiIcon("settings", 18);
@@ -76,6 +95,52 @@ async function act(action, payload = {}) {
 document.getElementById("st-code-chip").addEventListener("click", () => {
   copyText(code, `已复制房间码 ${code}`);
 });
+
+document.getElementById("btn-undo").addEventListener("click", () => {
+  act("undo", {});
+});
+
+document.getElementById("btn-rotate-board").addEventListener("click", () => {
+  rotationDeg = rotationDeg === 180 ? 0 : 180;
+  localStorage.setItem("botc.st.rotate", String(rotationDeg));
+  document.getElementById("btn-rotate-board").classList.toggle("active", rotationDeg === 180);
+  if (latestView) renderBoard(latestView);
+});
+
+const privacyOverlay = document.getElementById("st-privacy-overlay");
+document.getElementById("btn-privacy-mask").addEventListener("click", () => {
+  privacyOverlay.classList.remove("hidden");
+});
+privacyOverlay.addEventListener("click", () => privacyOverlay.classList.add("hidden"));
+privacyOverlay.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
+    privacyOverlay.classList.add("hidden");
+  }
+});
+
+function formatRemaining(endsAt) {
+  const diff = Math.max(0, Math.ceil(endsAt - Date.now() / 1000));
+  const m = String(Math.floor(diff / 60)).padStart(2, "0");
+  const s = String(diff % 60).padStart(2, "0");
+  return { diff, text: `${m}:${s}` };
+}
+
+function updateStTimerDisplay() {
+  const el = document.getElementById("d-timer-display");
+  if (!el || !latestView) return;
+  if (!latestView.timer_ends_at) {
+    el.textContent = "未开启";
+    return;
+  }
+  const { diff, text } = formatRemaining(latestView.timer_ends_at);
+  el.textContent = diff > 0 ? `${latestView.timer_label || "倒计时"} ${text}` : "时间到！";
+}
+
+function startStTimerLoop() {
+  if (stTimerHandle) clearInterval(stTimerHandle);
+  stTimerHandle = setInterval(updateStTimerDisplay, 1000);
+}
+startStTimerLoop();
 
 document.getElementById("btn-toggle-view").addEventListener("click", () => {
   viewMode = viewMode === "circle" ? "list" : "circle";
@@ -220,17 +285,53 @@ function currentWakingSeat(view) {
 function renderAlertsStrip(view) {
   const strip = document.getElementById("st-alerts-strip");
   const items = [];
+  const joinClean = (arr) => arr.map((x) => escapeHtml(String(x || "").replace(/。+$/, ""))).join("；");
 
   if (view.setup_warnings && view.setup_warnings.length > 0 && (view.phase === "lobby" || view.phase === "setup")) {
     items.push(`
       <div class="alert-bar">
-        <span>${uiIcon("warn", 15)} <strong>配牌提示：</strong>${view.setup_warnings.map(escapeHtml).join("；")}</span>
+        <span>${uiIcon("warn", 15)} <strong>配牌提示：</strong>${joinClean(view.setup_warnings)}</span>
       </div>
     `);
   }
 
+  const specials = [...(view.fabled || []), ...(view.loric || [])];
+  if (specials.length > 0) {
+    items.push(`
+      <div class="alert-bar gold">
+        <span style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          ${uiIcon("sparkles", 14)} <strong>生效规则：</strong>
+          ${specials
+            .map(
+              (sp) => `<span class="badge ${sp.team === "loric" ? "loric" : "gold"}" title="${escapeHtml(sp.ability)}">${escapeHtml(sp.name)}（${teamLabel(sp.team)}）</span>`
+            )
+            .join("")}
+        </span>
+      </div>
+    `);
+  }
+
+  const jinxes = (view.script && view.script.jinxes) || [];
+  if (jinxes.length > 0) {
+    items.push(`
+      <details class="clean-details" style="padding:0 12px;">
+        <summary style="padding:8px 0;">
+          <span style="font-size:12px;">本剧本相克规则（${jinxes.length} 条）</span>
+          <span class="badge warn" style="font-size:10px;">灯神</span>
+        </summary>
+        <div class="stack" style="gap:4px; padding-bottom:10px; font-size:12px;">
+          ${jinxes
+            .map(
+              (j) => `<div class="muted"><strong>${escapeHtml(j.role1_name || j.role1)} + ${escapeHtml(j.role2_name || j.role2)}：</strong>${escapeHtml(j.reason)}</div>`
+            )
+            .join("")}
+        </div>
+      </details>
+    `);
+  }
+
   const sr = view.single_round_reminders || [];
-  if (sr.length > 0 && (view.phase === "night" || view.phase === "dawn" || view.phase === "day")) {
+  if (sr.length > 0 && (view.phase === "night" || view.phase === "dawn")) {
     items.push(`
       <div class="alert-bar gold">
         <span>${uiIcon("sparkles", 15)} <strong>单回合标记：</strong>${sr.map((r) => `${r.seat_num}号「${escapeHtml(r.label)}」`).join("、")}</span>
@@ -242,7 +343,7 @@ function renderAlertsStrip(view) {
   if (view.day_alerts && view.day_alerts.length > 0 && view.phase === "day") {
     items.push(`
       <div class="alert-bar">
-        <span>${uiIcon("warn", 15)} ${view.day_alerts.map(escapeHtml).join("；")}</span>
+        <span>${uiIcon("warn", 15)} ${joinClean(view.day_alerts)}</span>
       </div>
     `);
   }
@@ -251,7 +352,10 @@ function renderAlertsStrip(view) {
     items.push(`
       <div class="alert-bar crimson">
         <span>${uiIcon("crown", 15)} <strong>胜负建议：</strong>${escapeHtml(view.win_suggestion.reason)}</span>
-        <button type="button" id="btn-accept-win" class="primary sm">确认结束游戏</button>
+        <div class="row" style="gap:6px;">
+          ${view.phase === "day" ? `<button type="button" id="btn-force-night" class="secondary sm">忽略建议，仍进入夜晚</button>` : ""}
+          <button type="button" id="btn-accept-win" class="primary sm">确认结束游戏</button>
+        </div>
       </div>
     `);
   }
@@ -267,6 +371,8 @@ function renderAlertsStrip(view) {
 
   const clr = document.getElementById("btn-clear-sr");
   if (clr) clr.addEventListener("click", () => act("clear_single_round_reminders", {}));
+  const forceNightBtn = document.getElementById("btn-force-night");
+  if (forceNightBtn) forceNightBtn.addEventListener("click", () => act("start_night", { force: true }));
   const winBtn = document.getElementById("btn-accept-win");
   if (winBtn) {
     winBtn.addEventListener("click", () =>
@@ -346,6 +452,7 @@ function renderBoard(view) {
       container: ringEl,
       seats: view.seats,
       centerHtml: renderRingCenter(view),
+      rotationDeg,
       renderToken: (s) => {
         const teamCls = s.team ? `team-${s.team}` : "team-public";
         const deadCls = s.alive ? "" : "is-dead";
@@ -365,13 +472,19 @@ function renderBoard(view) {
           .join("");
         const moreRem = (s.reminders || []).length > 3 ? `<span class="reminder-pill">+${s.reminders.length - 3}</span>` : "";
 
+        const alignBadge =
+          s.alignment === "evil"
+            ? `<span class="token-sub-tag" style="color:#fca5a5;">恶</span>`
+            : s.alignment === "good"
+            ? `<span class="token-sub-tag" style="color:#86efac;">善</span>`
+            : "";
         return `
           <button type="button" class="token-wrap" data-seat-click="${s.seat_num}">
             ${shroud}
             <div class="token-disc ${teamCls} ${deadCls} ${wakingCls} ${blockCls}">
               ${s.role_id ? roleIcon(s.role_id, s.team, 22) : `<span class="token-seat-num" style="font-size:16px;">?</span>`}
               <span class="token-role-name">${escapeHtml(s.role_name || "未分配")}</span>
-              ${s.role_id === "drunk" && s.apparent_role_name ? `<span class="token-sub-tag">伪:${escapeHtml(s.apparent_role_name)}</span>` : ""}
+              ${s.role_id === "drunk" && s.apparent_role_name ? `<span class="token-sub-tag">伪:${escapeHtml(s.apparent_role_name)}</span>` : s.is_traveller ? `<span class="token-sub-tag" style="color:#e9d5ff;">旅行者</span>` : alignBadge}
               ${ghost}
               <span class="token-online-dot ${dotCls}"></span>
             </div>
@@ -405,6 +518,8 @@ function renderBoard(view) {
                 </div>
                 <div class="seat-list-meta">
                   <span class="badge ${teamBadgeClass(s.team)}" style="font-size:11px; padding:1px 6px;">${escapeHtml(s.role_name || "未分配")}</span>
+                  ${s.is_traveller ? `<span class="badge traveller" style="font-size:10px;">旅行者</span>` : ""}
+                  ${s.alignment ? `<span class="badge ${s.alignment === "evil" ? "evil" : "ok"}" style="font-size:10px;">${s.alignment === "evil" ? "恶" : "善"}</span>` : ""}
                   ${s.role_id === "drunk" && s.apparent_role_name ? `<span class="badge warn" style="font-size:10px;">以为:${escapeHtml(s.apparent_role_name)}</span>` : ""}
                   ${!s.alive ? `<span class="badge dead" style="font-size:10px;">死亡·${s.ghost_vote_used ? "无票" : "有票"}</span>` : ""}
                   ${rems}
@@ -420,6 +535,41 @@ function renderBoard(view) {
       row.addEventListener("click", () => openSeatSheet(Number(row.dataset.seatClick)));
     });
   }
+}
+
+function travellerAddHtml(view) {
+  const list = (view.catalog_specials && view.catalog_specials.travellers) || [];
+  if (!list.length) return "";
+  return `
+    <details class="clean-details" style="margin-top:8px;">
+      <summary><span>添加旅行者（支持 16–20 人 / 中途入场）</span><span>${uiIcon("chevron", 14)}</span></summary>
+      <div class="stack" style="gap:6px; padding-bottom:10px;">
+        <input id="st-trav-name" type="text" maxlength="24" placeholder="旅行者昵称（如：阿旅）" style="padding:7px 10px; font-size:13px;" />
+        <div class="row-nowrap">
+          <select id="st-trav-role" style="flex:1.4; padding:7px 8px; font-size:13px;">
+            ${list.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}
+          </select>
+          <select id="st-trav-align" style="flex:0.8; padding:7px 8px; font-size:13px;">
+            <option value="good">善良</option>
+            <option value="evil">邪恶</option>
+          </select>
+        </div>
+        <button type="button" id="st-trav-add-btn" class="secondary sm">添加旅行者</button>
+      </div>
+    </details>
+  `;
+}
+
+function bindTravellerAdd(dock) {
+  const btn = dock.querySelector("#st-trav-add-btn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    const name = (dock.querySelector("#st-trav-name")?.value || "").trim();
+    const role_id = dock.querySelector("#st-trav-role")?.value;
+    const alignment = dock.querySelector("#st-trav-align")?.value || "good";
+    if (!role_id) return;
+    act("add_traveller", { name, role_id, alignment });
+  });
 }
 
 // Phase-contextual Control Dock
@@ -469,9 +619,11 @@ function renderDock(view) {
                 <button type="button" id="d-start-night" class="primary lg" style="flex:2;">${uiIcon("moon", 18)}进入第 1 夜</button>
               </div>`
         }
-        <button type="button" id="d-open-bluffs" class="ghost sm" style="width:100%;">${uiIcon("settings", 14)}调整不在场身份 / 干扰项</button>
+        <button type="button" id="d-open-bluffs" class="ghost sm" style="width:100%;">${uiIcon("settings", 14)}调整不在场身份 / 干扰项 / 传奇奇遇</button>
+        ${travellerAddHtml(view)}
       </div>
     `;
+    bindTravellerAdd(dock);
     document.getElementById("d-auto-setup").addEventListener("click", () => act("auto_setup", {}));
     document.getElementById("d-add-seat").addEventListener("click", () => act("add_seat", {}));
     document.getElementById("d-open-qr").addEventListener("click", () => {
@@ -539,7 +691,17 @@ function renderDock(view) {
 
     const actorSeat = view.seats.find((s) => s.seat_num === step.seat_num);
     const submitted = actorSeat && actorSeat.current_choose && actorSeat.current_choose.submitted;
-    const choices = submitted ? actorSeat.current_choose.choices : stState.choices || [];
+    const neededCount = step.role_id === "fortune_teller" ? 2 : 1;
+
+    if (nightDraftStepId !== step.step_id) {
+      nightDraftStepId = step.step_id;
+      nightManualChoices = [];
+      nightBounceTarget = "";
+    }
+
+    const choices = submitted
+      ? actorSeat.current_choose.choices
+      : (stState.choices && stState.choices.length ? stState.choices : nightManualChoices);
     const sug = stState.suggestion;
 
     // Preserve ST edits unless step or suggestion changed
@@ -550,15 +712,65 @@ function renderDock(view) {
         if (!sug.reliable && sug.false_text) {
           nightDraftMode = "false";
           nightDraftText = sug.false_text;
+          nightIncludeGrimoire = false;
         } else {
           nightDraftMode = "true";
           nightDraftText = sug.text || "";
+          nightIncludeGrimoire = Boolean(sug.grimoire_snapshot && sug.reliable);
         }
       } else {
         nightDraftMode = "default";
         nightDraftText = "";
+        nightIncludeGrimoire = null;
       }
     }
+
+    const manualPickHtml =
+      step.has_choice && !submitted
+        ? `<div class="stack" style="gap:4px; padding-left:30px;">
+            <div class="muted" style="font-size:11px;">若玩家未手机选人，可在此手动代选（需 ${neededCount} 人）：</div>
+            <div class="choice-grid" style="margin:2px 0;">
+              ${view.seats
+                .map(
+                  (s) => `
+                <button type="button" class="choice-btn ${nightManualChoices.includes(s.seat_num) ? "selected" : ""}" data-n-manual="${s.seat_num}" style="padding:7px 4px; font-size:12px;">
+                  <strong>#${s.seat_num}</strong>
+                  <span>${escapeHtml(s.name)}</span>
+                </button>`
+                )
+                .join("")}
+            </div>
+          </div>`
+        : "";
+
+    const primaryImpTarget = step.role_id === "imp" && choices.length ? view.seats.find((s) => s.seat_num === choices[0]) : null;
+    const isMayorTarget =
+      primaryImpTarget &&
+      primaryImpTarget.role_id === "mayor" &&
+      primaryImpTarget.alive &&
+      !(primaryImpTarget.reminders || []).some((r) => r.label === "中毒" || r.label === "醉酒");
+    const bounceHtml = isMayorTarget
+      ? `<div class="field" style="margin:2px 0 0 30px;">
+          <label for="n-bounce-select" style="color:var(--warn);">镇长替死转移目标（可选，默认不转移）</label>
+          <select id="n-bounce-select" style="padding:7px 8px; font-size:13px;">
+            <option value="">不转移（仍杀镇长 ${primaryImpTarget.seat_num}号）</option>
+            ${view.seats
+              .filter((s) => s.seat_num !== primaryImpTarget.seat_num)
+              .map(
+                (s) => `<option value="${s.seat_num}" ${String(nightBounceTarget) === String(s.seat_num) ? "selected" : ""}>转移给 ${s.seat_num}号 ${escapeHtml(s.name)}${s.alive ? "" : "(死)"}</option>`
+              )
+              .join("")}
+          </select>
+        </div>`
+      : "";
+
+    const grimToggleHtml =
+      sug && sug.grimoire_snapshot
+        ? `<label class="row" style="cursor:pointer; font-size:12px; gap:6px;">
+            <input id="n-include-grim" type="checkbox" style="width:16px; height:16px;" ${nightIncludeGrimoire ? "checked" : ""} />
+            <span>附带真实魔典快照（受干扰/发假信息请取消勾选）</span>
+          </label>`
+        : "";
 
     dock.innerHTML = `
       <div class="space-between" style="margin-bottom:8px;">
@@ -578,7 +790,7 @@ function renderDock(view) {
 
         <div class="row-nowrap">
           <span class="night-step-num">1</span>
-          <button type="button" id="n-push-choose" class="secondary" style="flex:1;">推送选人卡给玩家</button>
+          <button type="button" id="n-push-choose" class="secondary" style="flex:1;">${step.has_choice ? "推送选人卡给玩家" : "推送假选人卡（可选·防场外）"}</button>
           <span class="badge ${submitted ? "ok" : stState.pushed ? "warn" : ""}">${submitted ? "已提交" : stState.pushed ? "等待中" : "未推送"}</span>
         </div>
 
@@ -587,8 +799,10 @@ function renderDock(view) {
           <button type="button" id="n-confirm-choice" class="warn" style="flex:1;">确认目标并生成建议</button>
         </div>
         <div class="muted" style="padding-left:30px; font-size:12px;">
-          目标回显：${choices.length ? choices.map((c) => `<span class="badge gold">${c}号</span>`).join(" ") : "等待玩家选人（或直接点第2步）"}
+          目标回显：${choices.length ? choices.map((c) => `<span class="badge gold">${c}号</span>`).join(" ") : step.has_choice ? "等待玩家选人（或手动代选）" : "无需选人（直接点第2步）"}
         </div>
+        ${manualPickHtml}
+        ${bounceHtml}
 
         <div class="row-nowrap" style="align-items:center;">
           <span class="night-step-num">3</span>
@@ -602,11 +816,15 @@ function renderDock(view) {
                   <span class="badge ${sug.reliable ? "ok" : "evil"}">${sug.reliable ? "信息可靠" : "受醉酒/中毒影响 · 默认错误"}</span>
                   ${(sug.notes || []).map((n) => `<span class="badge warn" style="white-space:normal;">${escapeHtml(n)}</span>`).join("")}
                 </div>
-                <div class="segmented">
-                  <button type="button" class="seg-btn ${nightDraftMode === "true" ? "active" : ""}" data-sug-mode="true">真实建议</button>
-                  ${sug.false_text ? `<button type="button" class="seg-btn ${nightDraftMode === "false" ? "active" : ""}" data-sug-mode="false">错误建议</button>` : ""}
-                  ${sug.alt_text ? `<button type="button" class="seg-btn ${nightDraftMode === "alt" ? "active" : ""}" data-sug-mode="alt">${escapeHtml(sug.alt_label || "误登记")}</button>` : ""}
+                <div class="row-nowrap" style="gap:6px;">
+                  <div class="segmented" style="flex:1;">
+                    <button type="button" class="seg-btn ${nightDraftMode === "true" ? "active" : ""}" data-sug-mode="true">真实建议</button>
+                    ${sug.false_text ? `<button type="button" class="seg-btn ${nightDraftMode === "false" ? "active" : ""}" data-sug-mode="false">错误建议</button>` : ""}
+                    ${sug.alt_text ? `<button type="button" class="seg-btn ${nightDraftMode === "alt" ? "active" : ""}" data-sug-mode="alt">${escapeHtml(sug.alt_label || "误登记")}</button>` : ""}
+                  </div>
+                  <button type="button" id="n-reroll" class="secondary sm" title="换一组建议">${uiIcon("shuffle", 14)}换一组</button>
                 </div>
+                ${grimToggleHtml}
               </div>`
             : ""
         }
@@ -622,7 +840,41 @@ function renderDock(view) {
     document.getElementById("n-go-dawn").addEventListener("click", () => act("start_dawn", {}));
     document.getElementById("n-inspect-seat").addEventListener("click", () => openSeatSheet(step.seat_num));
     document.getElementById("n-push-choose").addEventListener("click", () => act("push_choose", { step_id: step.step_id }));
-    document.getElementById("n-confirm-choice").addEventListener("click", () => act("confirm_choice", { step_id: step.step_id }));
+    dock.querySelectorAll("[data-n-manual]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sn = Number(btn.dataset.nManual);
+        if (nightManualChoices.includes(sn)) {
+          nightManualChoices = nightManualChoices.filter((x) => x !== sn);
+        } else if (neededCount === 1) {
+          nightManualChoices = [sn];
+        } else if (nightManualChoices.length < neededCount) {
+          nightManualChoices.push(sn);
+        }
+        renderDock(latestView);
+      });
+    });
+    const bounceSel = document.getElementById("n-bounce-select");
+    if (bounceSel) {
+      bounceSel.addEventListener("change", () => {
+        nightBounceTarget = bounceSel.value;
+      });
+    }
+    const grimChk = document.getElementById("n-include-grim");
+    if (grimChk) {
+      grimChk.addEventListener("change", () => {
+        nightIncludeGrimoire = grimChk.checked;
+      });
+    }
+    document.getElementById("n-confirm-choice").addEventListener("click", () => {
+      const payload = { step_id: step.step_id };
+      if (!submitted && nightManualChoices.length > 0) {
+        payload.choices = [...nightManualChoices];
+      }
+      if (isMayorTarget && nightBounceTarget) {
+        payload.bounce_target = Number(nightBounceTarget);
+      }
+      act("confirm_choice", payload);
+    });
     document.getElementById("n-skip").addEventListener("click", () => act("skip_step", { step_id: step.step_id }));
 
     const ta = document.getElementById("n-info-text");
@@ -632,14 +884,32 @@ function renderDock(view) {
     dock.querySelectorAll("[data-sug-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         nightDraftMode = btn.dataset.sugMode;
-        if (nightDraftMode === "true") nightDraftText = sug.text || "";
-        else if (nightDraftMode === "false") nightDraftText = sug.false_text || "";
-        else if (nightDraftMode === "alt") nightDraftText = sug.alt_text || "";
+        if (nightDraftMode === "true") {
+          nightDraftText = sug.text || "";
+          nightIncludeGrimoire = Boolean(sug.grimoire_snapshot && sug.reliable);
+        } else if (nightDraftMode === "false") {
+          nightDraftText = sug.false_text || "";
+          nightIncludeGrimoire = false;
+        } else if (nightDraftMode === "alt") {
+          nightDraftText = sug.alt_text || "";
+          nightIncludeGrimoire = false;
+        }
         renderDock(latestView);
       });
     });
+    const rerollBtn = document.getElementById("n-reroll");
+    if (rerollBtn) {
+      rerollBtn.addEventListener("click", () => {
+        nightDraftKey = "";
+        act("reroll_suggestion", { step_id: step.step_id });
+      });
+    }
     document.getElementById("n-send-info").addEventListener("click", () => {
-      act("send_info", { step_id: step.step_id, text: ta.value.trim() });
+      const payload = { step_id: step.step_id, text: ta.value.trim() };
+      if (sug && sug.grimoire_snapshot) {
+        payload.include_grimoire = Boolean(nightIncludeGrimoire);
+      }
+      act("send_info", payload);
     });
     return;
   }
@@ -710,6 +980,18 @@ function renderDock(view) {
           `;
         } else {
           const pct = Math.min(100, Math.round((nom.yes_seats.length / Math.max(1, nom.threshold)) * 100));
+          const order = (nom.vote_order && nom.vote_order.length) ? nom.vote_order : view.seats.map((s) => s.seat_num);
+          const yesSet = new Set(nom.yes_seats || []);
+          const bm = view.butler_master;
+          let butlerTipHtml = "";
+          if (bm) {
+            const masterYes = yesSet.has(bm.master_seat);
+            const butlerYes = yesSet.has(bm.butler_seat);
+            const conflict = butlerYes && !masterYes;
+            butlerTipHtml = `<div class="badge ${conflict ? "evil" : "gold"}" style="white-space:normal;">
+              管家 #${bm.butler_seat} 的主人是 #${bm.master_seat}（主人当前：${masterYes ? "已赞成" : "未赞成"}${conflict ? " · 注意：管家违规赞成！" : ""}）
+            </div>`;
+          }
           voteBox = `
             <div class="card-sub stack" style="margin-top:8px;">
               <div class="space-between">
@@ -717,7 +999,24 @@ function renderDock(view) {
                 <span class="badge gold">${nom.yes_seats.length} / ${nom.threshold} 票</span>
               </div>
               <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;"></div></div>
-              <div class="muted">已表决 ${nom.voted_seats.length} 人 · 赞成：${nom.yes_seats.map((n) => `${n}号`).join("、") || "暂无"}</div>
+              <div class="muted">已表决 ${nom.voted_seats.length} 人 · 赞成：${order.filter((n) => yesSet.has(n)).map((n) => `${n}号`).join("、") || "暂无"}</div>
+              ${butlerTipHtml}
+              <div class="muted" style="font-size:11px;">说书人混合代投（按顺时针唱票序，点击切换赞成/不投）：</div>
+              <div class="choice-grid" style="margin:2px 0;">
+                ${order
+                  .map((sn) => {
+                    const s = view.seats.find((x) => x.seat_num === sn);
+                    if (!s) return "";
+                    const dis = !s.alive && s.ghost_vote_used;
+                    const isYes = yesSet.has(sn);
+                    return `<button type="button" class="choice-btn ${isYes ? "selected" : ""}" data-proxy-vote="${sn}" data-next-vote="${isYes ? "0" : "1"}" ${dis && !isYes ? "disabled" : ""} style="padding:7px 4px; font-size:12px;">
+                      <strong>#${sn}</strong>
+                      <span>${escapeHtml(s.name)}</span>
+                      <span class="muted" style="font-size:10px;">${isYes ? "赞成" : s.alive ? "未赞成" : dis ? "无票" : "幽灵票"}</span>
+                    </button>`;
+                  })
+                  .join("")}
+              </div>
               <div class="row">
                 ${!nom.open ? `<button type="button" id="d-open-vote" class="gold" style="flex:1;">开启手机投票</button>` : ""}
                 <button type="button" id="d-close-vote" class="warn" style="flex:1;">结束投票并计票</button>
@@ -727,7 +1026,58 @@ function renderDock(view) {
         }
       }
 
+      const virginExecBtn =
+        nom && nom.virgin_triggered_seat && !view.executed_today_seat
+          ? `<button type="button" id="d-virgin-exec" class="primary lg" style="width:100%;">按贞洁者规则立即处决 ${nom.virgin_triggered_seat}号</button>`
+          : "";
+
+      const histList = view.day_nominations_history || [];
+      const historyHtml = histList.length
+        ? `<details class="clean-details">
+            <summary><span>今日提名记录</span><span class="badge">${histList.length}</span></summary>
+            <div class="nom-history-list" style="padding-bottom:10px;">
+              ${histList
+                .map(
+                  (h) => `<div class="nom-history-row">
+                    <span><strong>${h.nominator}号 → ${h.nominee}号</strong></span>
+                    <span class="muted">${h.yes_count}/${h.threshold} 票（${h.passed ? "上台" : h.tied ? "平票" : "未过"}）</span>
+                  </div>`
+                )
+                .join("")}
+            </div>
+          </details>`
+        : "";
+
+      const exile = view.active_exile;
+      let exileBoxHtml = "";
+      if (exile && !exile.closed) {
+        const eYesSet = new Set(exile.yes_seats || []);
+        exileBoxHtml = `
+          <div class="card-sub stack" style="margin-bottom:8px; border-color:rgba(168,85,247,0.5);">
+            <div class="space-between">
+              <strong style="color:#e9d5ff;">流放投票：旅行者 #${exile.target_seat} ${escapeHtml(exile.target_name || "")}</strong>
+              <span class="badge traveller">${eYesSet.size} / ${exile.threshold}</span>
+            </div>
+            <div class="muted" style="font-size:11px;">死活皆可投 · 不消耗幽灵票 · 不占用今日处决</div>
+            <div class="choice-grid" style="margin:2px 0;">
+              ${view.seats
+                .map((s) => {
+                  const isYes = eYesSet.has(s.seat_num);
+                  return `<button type="button" class="choice-btn ${isYes ? "selected" : ""}" data-exile-vote="${s.seat_num}" data-exile-next="${isYes ? "0" : "1"}" style="padding:7px 4px; font-size:12px;">
+                    <strong>#${s.seat_num}</strong>
+                    <span>${escapeHtml(s.name)}</span>
+                    <span class="muted" style="font-size:10px;">${isYes ? "赞成流放" : s.alive ? "未赞成" : "死·可投"}</span>
+                  </button>`;
+                })
+                .join("")}
+            </div>
+            <button type="button" id="d-close-exile" class="warn" style="width:100%;">结束流放并结算</button>
+          </div>
+        `;
+      }
+
       subHtml = `
+        ${exileBoxHtml}
         <div class="card-sub stack">
           <strong>发起提名</strong>
           <div class="row-nowrap">
@@ -735,9 +1085,15 @@ function renderDock(view) {
             <span class="muted">提名</span>
             <select id="d-nominee" style="flex:1;">${seatOpts}</select>
           </div>
+          <label class="row" style="cursor:pointer; font-size:12px; gap:6px; color:var(--muted);">
+            <input id="d-nom-force" type="checkbox" style="width:16px; height:16px;" ${nomForce ? "checked" : ""} />
+            <span>允许违规/重复提名（强制）</span>
+          </label>
           <button type="button" id="d-nominate" class="warn" style="width:100%;">${uiIcon("hand", 16)}发起提名</button>
         </div>
+        ${virginExecBtn}
         ${voteBox}
+        ${historyHtml}
       `;
     } else if (daySubTab === "exec") {
       subHtml = `
@@ -749,7 +1105,7 @@ function renderDock(view) {
           ${view.executed_today_seat ? `<div class="badge dead">今日已处决：${view.executed_today_seat}号</div>` : ""}
           <div class="row-nowrap">
             <select id="d-exec-seat" style="flex:1;">
-              ${view.seats.map((s) => `<option value="${s.seat_num}" ${view.on_the_block_seat === s.seat_num ? "selected" : ""}>${s.seat_num}号 ${escapeHtml(s.name)}</option>`).join("")}
+              ${view.seats.map((s) => `<option value="${s.seat_num}" ${view.on_the_block_seat === s.seat_num ? "selected" : ""}>${s.seat_num}号 ${escapeHtml(s.name)}${s.alive ? "" : "(死)"}</option>`).join("")}
             </select>
             <button type="button" id="d-execute" class="primary">${uiIcon("sword", 15)}执行处决</button>
           </div>
@@ -783,19 +1139,45 @@ function renderDock(view) {
     }
 
     dock.innerHTML = `
-      <div class="space-between" style="margin-bottom:10px;">
+      <div class="space-between" style="margin-bottom:8px;">
         <h3 style="margin:0; font-size:16px; display:flex; align-items:center; gap:6px;">${uiIcon("sun", 18)} 第 ${view.day_num} 天</h3>
         <button type="button" id="d-go-night" class="secondary sm">${uiIcon("moon", 14)}进入夜晚</button>
+      </div>
+      <div class="card-sub space-between" style="margin-bottom:10px; padding:8px 10px;">
+        <span class="badge gold" style="font-size:12px;">${uiIcon("clock", 13)}<span id="d-timer-display">--</span></span>
+        <div class="row" style="gap:4px;">
+          <button type="button" class="secondary sm" data-timer="180" data-tlabel="私聊讨论">3分</button>
+          <button type="button" class="secondary sm" data-timer="300" data-tlabel="公开讨论">5分</button>
+          <button type="button" class="secondary sm" data-timer="480" data-tlabel="自由讨论">8分</button>
+          <button type="button" class="ghost sm" data-timer="0" data-tlabel="">停止</button>
+        </div>
       </div>
       <div class="segmented" style="margin-bottom:10px;">
         <button type="button" class="seg-btn ${daySubTab === "nom" ? "active" : ""}" data-dsub="nom">提名投票</button>
         <button type="button" class="seg-btn ${daySubTab === "exec" ? "active" : ""}" data-dsub="exec">处决与技能</button>
         <button type="button" class="seg-btn ${daySubTab === "end" ? "active" : ""}" data-dsub="end">结束对局</button>
       </div>
-      <div class="stack">${subHtml}</div>
+      <div class="stack">${subHtml}${travellerAddHtml(view)}</div>
     `;
 
+    bindTravellerAdd(dock);
+    dock.querySelectorAll("[data-exile-vote]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        act("cast_exile_vote", {
+          seat_num: Number(btn.dataset.exileVote),
+          vote: btn.dataset.exileNext === "1",
+        });
+      });
+    });
+    const closeExileBtn = document.getElementById("d-close-exile");
+    if (closeExileBtn) closeExileBtn.addEventListener("click", () => act("close_exile", {}));
     document.getElementById("d-go-night").addEventListener("click", () => act("start_night", {}));
+    updateStTimerDisplay();
+    dock.querySelectorAll("[data-timer]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        act("set_timer", { seconds: Number(btn.dataset.timer), label: btn.dataset.tlabel });
+      });
+    });
     dock.querySelectorAll("[data-dsub]").forEach((btn) => {
       btn.addEventListener("click", () => {
         daySubTab = btn.dataset.dsub;
@@ -804,13 +1186,26 @@ function renderDock(view) {
     });
 
     if (daySubTab === "nom") {
+      const nomForceEl = document.getElementById("d-nom-force");
+      if (nomForceEl) {
+        nomForceEl.addEventListener("change", () => {
+          nomForce = nomForceEl.checked;
+        });
+      }
       document.getElementById("d-nominate").addEventListener("click", () => {
         offlineVoteYes = new Set();
         act("nominate", {
           nominator: Number(document.getElementById("d-nominator").value),
           nominee: Number(document.getElementById("d-nominee").value),
+          force: Boolean(nomForceEl && nomForceEl.checked),
         });
       });
+      const virginExec = document.getElementById("d-virgin-exec");
+      if (virginExec && nom && nom.virgin_triggered_seat) {
+        virginExec.addEventListener("click", () => {
+          act("execute", { seat_num: Number(nom.virgin_triggered_seat) });
+        });
+      }
       dock.querySelectorAll("[data-off-vote]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const sn = Number(btn.dataset.offVote);
@@ -826,6 +1221,14 @@ function renderDock(view) {
           offlineVoteYes = new Set();
         });
       }
+      dock.querySelectorAll("[data-proxy-vote]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          act("cast_vote", {
+            seat_num: Number(btn.dataset.proxyVote),
+            vote: btn.dataset.nextVote === "1",
+          });
+        });
+      });
       const openBtn = document.getElementById("d-open-vote");
       if (openBtn) openBtn.addEventListener("click", () => act("open_vote", {}));
       const closeBtn = document.getElementById("d-close-vote");
@@ -868,10 +1271,16 @@ function renderDock(view) {
         <button type="button" id="end-exp-txt" class="secondary" style="flex:1;">${uiIcon("download", 15)}导出 TXT</button>
         <button type="button" id="end-exp-json" class="gold" style="flex:1;">${uiIcon("download", 15)}导出 JSON</button>
       </div>
+      <button type="button" id="end-reset-game" class="primary lg" style="width:100%;">原班人马再来一局</button>
     </div>
   `;
   document.getElementById("end-exp-txt").addEventListener("click", () => downloadLog("text"));
   document.getElementById("end-exp-json").addEventListener("click", () => downloadLog("json"));
+  document.getElementById("end-reset-game").addEventListener("click", () => {
+    if (window.confirm("确定重置本房间并保留当前所有座位与绑定，开始新一局吗？")) {
+      act("reset_game", {});
+    }
+  });
 }
 
 // Seat Inspector Sheet
@@ -885,38 +1294,50 @@ function renderSeatSheet(view) {
   const idx = view.seats.indexOf(seat);
   const roles = view.script.roles || [];
   const canEditSetup = view.phase === "lobby" || view.phase === "setup";
+  const canEditRole = view.phase !== "ended";
   const isRH = view.red_herring_seat === seat.seat_num;
 
   document.getElementById("seat-sheet-title").innerHTML =
     `<span class="badge gold">#${seat.seat_num}</span> ${escapeHtml(seat.name)}`;
 
+  const roleGridHtml = ["townsfolk", "outsider", "minion", "demon"]
+    .map((team) => {
+      const list = roles.filter((r) => r.team === team);
+      if (!list.length) return "";
+      return `
+        <div style="margin-top:8px;">
+          <span class="badge ${teamBadgeClass(team)}">${teamLabel(team)}</span>
+          <div class="role-grid">
+            ${list
+              .map(
+                (r) => `
+              <button type="button" class="role-pick-btn team-${team} ${seat.role_id === r.id ? "active" : ""}" data-pick-role="${r.id}">
+                ${roleIcon(r.id, team, 18)}
+                <span>${escapeHtml(r.name)}</span>
+              </button>`
+              )
+              .join("")}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
   const roleSection = canEditSetup
-    ? ["townsfolk", "outsider", "minion", "demon"]
-        .map((team) => {
-          const list = roles.filter((r) => r.team === team);
-          if (!list.length) return "";
-          return `
-            <div style="margin-top:8px;">
-              <span class="badge ${teamBadgeClass(team)}">${teamLabel(team)}</span>
-              <div class="role-grid">
-                ${list
-                  .map(
-                    (r) => `
-                  <button type="button" class="role-pick-btn team-${team} ${seat.role_id === r.id ? "active" : ""}" data-pick-role="${r.id}">
-                    ${roleIcon(r.id, team, 18)}
-                    <span>${escapeHtml(r.name)}</span>
-                  </button>`
-                  )
-                  .join("")}
-              </div>
-            </div>
-          `;
-        })
-        .join("")
+    ? roleGridHtml
+    : canEditRole
+    ? `<div class="card-sub row" style="margin-bottom:8px;">${roleIcon(seat.role_id, seat.team, 24)}<strong>${escapeHtml(seat.role_name || "未分配")}</strong><span class="badge ${teamBadgeClass(seat.team)}">${teamLabel(seat.team)}</span></div>
+       <details class="clean-details">
+         <summary><span>局中修改角色</span><span>${uiIcon("chevron", 14)}</span></summary>
+         <div style="padding-bottom:10px;">
+           <div class="muted" style="font-size:11px; margin-bottom:4px;">修改将记录日志并立即刷新夜晚队列</div>
+           ${roleGridHtml}
+         </div>
+       </details>`
     : `<div class="card-sub row">${roleIcon(seat.role_id, seat.team, 24)}<strong>${escapeHtml(seat.role_name || "未分配")}</strong><span class="badge ${teamBadgeClass(seat.team)}">${teamLabel(seat.team)}</span></div>`;
 
   const drunkSection =
-    seat.role_id === "drunk" && canEditSetup
+    seat.role_id === "drunk" && canEditRole
       ? `<div class="card-sub" style="margin-top:10px;">
           <div style="font-size:12px; font-weight:700; color:var(--gold); margin-bottom:4px;">酒鬼以为的镇民角色</div>
           <div class="role-grid">
@@ -934,6 +1355,21 @@ function renderSeatSheet(view) {
         </div>`
       : "";
 
+  const privateCardSection = `
+    <div class="card-sub stack" style="gap:8px;">
+      <div style="font-size:12px; font-weight:700; color:var(--muted);">发送私密提示卡</div>
+      <div class="preset-pills">
+        ${PRIVATE_CARD_TEMPLATES.map(
+          (tpl) => `<button type="button" class="secondary sm" data-priv-tpl="${escapeHtml(tpl.text)}">${escapeHtml(tpl.label)}</button>`
+        ).join("")}
+      </div>
+      <div class="row-nowrap">
+        <input id="ss-priv-text" type="text" placeholder="输入发给该玩家的提示..." style="flex:1; padding:7px 10px; font-size:13px;" />
+        <button type="button" id="ss-priv-send" class="gold sm">${uiIcon("send", 13)}发送</button>
+      </div>
+    </div>
+  `;
+
   document.getElementById("seat-sheet-body").innerHTML = `
     <div class="stack">
       <div class="row-nowrap">
@@ -950,6 +1386,24 @@ function renderSeatSheet(view) {
           ${isRH ? "取消占卜师干扰项" : "设为占卜师干扰项"}
         </button>
       </div>
+
+      <div class="card-sub space-between" style="padding:8px 10px;">
+        <span style="font-size:12px; font-weight:700; color:var(--muted);">独立阵营覆盖</span>
+        <div class="segmented" style="padding:2px; width:180px;">
+          <button type="button" class="seg-btn ${!seat.alignment ? "active" : ""}" data-set-align="" style="padding:4px 6px; font-size:11px;">自动</button>
+          <button type="button" class="seg-btn ${seat.alignment === "good" ? "active" : ""}" data-set-align="good" style="padding:4px 6px; font-size:11px;">善良</button>
+          <button type="button" class="seg-btn ${seat.alignment === "evil" ? "active" : ""}" data-set-align="evil" style="padding:4px 6px; font-size:11px;">邪恶</button>
+        </div>
+      </div>
+
+      ${
+        seat.is_traveller
+          ? `<div class="card-sub row" style="padding:8px 10px;">
+              ${view.phase === "day" && seat.alive ? `<button type="button" id="ss-start-exile" class="warn sm" style="flex:1;">发起流放投票</button>` : ""}
+              ${view.phase !== "ended" ? `<button type="button" id="ss-remove-trav" class="primary sm" style="flex:1;">移除旅行者</button>` : ""}
+            </div>`
+          : ""
+      }
 
       <div class="card-sub">
         <div style="font-size:12px; font-weight:700; color:var(--muted); margin-bottom:6px;">提示标记</div>
@@ -975,6 +1429,8 @@ function renderSeatSheet(view) {
           <button type="button" id="ss-rem-add" class="gold sm">添加</button>
         </div>
       </div>
+
+      ${privateCardSection}
 
       <div class="card-sub">
         <div class="space-between" style="margin-bottom:4px;">
@@ -1010,6 +1466,27 @@ function renderSeatSheet(view) {
   document.getElementById("ss-toggle-rh").addEventListener("click", () => {
     act("set_red_herring", { seat_num: isRH ? null : seat.seat_num });
   });
+  document.querySelectorAll("[data-set-align]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      act("set_alignment", { seat_num: seat.seat_num, alignment: btn.dataset.setAlign || null });
+    });
+  });
+  const exileBtn = document.getElementById("ss-start-exile");
+  if (exileBtn) {
+    exileBtn.addEventListener("click", () => {
+      act("start_exile", { seat_num: seat.seat_num });
+      closeSeatSheet();
+    });
+  }
+  const rmTravBtn = document.getElementById("ss-remove-trav");
+  if (rmTravBtn) {
+    rmTravBtn.addEventListener("click", () => {
+      if (window.confirm(`确定移除旅行者 #${seat.seat_num} ${seat.name} 吗？`)) {
+        act("remove_traveller", { seat_num: seat.seat_num });
+        closeSeatSheet();
+      }
+    });
+  }
   document.querySelectorAll("[data-del-rem]").forEach((btn) => {
     btn.addEventListener("click", () =>
       act("remove_reminder", { seat_num: seat.seat_num, reminder_id: btn.dataset.delRem })
@@ -1034,6 +1511,28 @@ function renderSeatSheet(view) {
       role_id: "custom",
       single_round: document.getElementById("ss-rem-sr").checked,
     });
+  });
+  document.querySelectorAll("[data-priv-tpl]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const inp = document.getElementById("ss-priv-text");
+      inp.value = btn.dataset.privTpl;
+      inp.focus();
+    });
+  });
+  document.getElementById("ss-priv-send").addEventListener("click", async () => {
+    const inp = document.getElementById("ss-priv-text");
+    const text = inp.value.trim();
+    if (!text) {
+      showToast("请输入提示卡内容");
+      return;
+    }
+    try {
+      await socket.sendAction("send_private_card", { seat_num: seat.seat_num, text });
+      inp.value = "";
+      showToast(`已向 ${seat.seat_num}号 发送私密提示卡`);
+    } catch (err) {
+      showToast(err.message);
+    }
   });
   document.querySelectorAll("[data-pick-role]").forEach((btn) => {
     btn.addEventListener("click", () =>
@@ -1140,11 +1639,59 @@ function renderSettingsSheet(view) {
           <input id="set-reveal-end" type="checkbox" style="width:18px; height:18px;" ${view.settings.reveal_on_end ? "checked" : ""} />
           <span>终局向全员公开魔典与复盘日志</span>
         </label>
+        <label class="row" style="cursor:pointer; font-size:13px;">
+          <input id="set-uniform-night" type="checkbox" style="width:18px; height:18px;" ${view.settings.uniform_night_cards !== false ? "checked" : ""} />
+          <span>入夜首波统一随机推送选人卡（防震动场外）</span>
+        </label>
+      </div>
+
+      <div class="card-sub stack">
+        <div style="font-size:13px; font-weight:700;">传奇角色（Fabled）与奇遇（Loric）</div>
+        <div class="preset-pills">
+          ${((view.catalog_specials && view.catalog_specials.fabled) || [])
+            .map((f) => {
+              const active = (view.fabled_ids || []).includes(f.id);
+              return `<button type="button" class="${active ? "gold" : "secondary"} sm" data-toggle-sp="${f.id}" data-sp-on="${active ? "0" : "1"}" title="${escapeHtml(f.ability)}">${active ? "✓ " : ""}${escapeHtml(f.name)}</button>`;
+            })
+            .join("")}
+        </div>
+        <div class="preset-pills">
+          ${((view.catalog_specials && view.catalog_specials.loric) || [])
+            .map((l) => {
+              const active = (view.loric_ids || []).includes(l.id);
+              return `<button type="button" class="${active ? "ok" : "secondary"} sm" data-toggle-sp="${l.id}" data-sp-on="${active ? "0" : "1"}" title="${escapeHtml(l.ability)}">${active ? "✓ " : ""}${escapeHtml(l.name)}（奇遇）</button>`;
+            })
+            .join("")}
+        </div>
+        ${
+          (view.fabled_ids || []).includes("ferryman")
+            ? `<button type="button" id="set-ferryman-restore" class="warn sm" style="width:100%;">摆渡人：一键返还全员幽灵票</button>`
+            : ""
+        }
+      </div>
+
+      <div class="card-sub">
+        <button type="button" id="set-reset-game" class="primary" style="width:100%;">原班人马再来一局</button>
       </div>
     </div>
   `;
 
   const body = document.getElementById("settings-sheet-body");
+  body.querySelectorAll("[data-toggle-sp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      act("toggle_fabled", { role_id: btn.dataset.toggleSp, enabled: btn.dataset.spOn === "1" });
+    });
+  });
+  const ferryBtn = document.getElementById("set-ferryman-restore");
+  if (ferryBtn) {
+    ferryBtn.addEventListener("click", () => act("ferryman_restore_ghosts", {}));
+  }
+  document.getElementById("set-reset-game").addEventListener("click", () => {
+    if (window.confirm("确定重置本房间并保留当前所有座位与绑定，开始新一局吗？")) {
+      act("reset_game", {});
+      closeSettingsSheet();
+    }
+  });
   body.querySelectorAll(".bluff-sel").forEach((sel) => {
     sel.addEventListener("change", () => {
       const bluffs = [...body.querySelectorAll(".bluff-sel")].map((s) => s.value).filter(Boolean);
@@ -1159,6 +1706,9 @@ function renderSettingsSheet(view) {
   });
   document.getElementById("set-reveal-end").addEventListener("change", (e) => {
     act("update_settings", { reveal_on_end: e.target.checked });
+  });
+  document.getElementById("set-uniform-night").addEventListener("change", (e) => {
+    act("update_settings", { uniform_night_cards: e.target.checked });
   });
 }
 
@@ -1193,6 +1743,7 @@ function render(view) {
   document.body.classList.toggle("theme-day", view.phase === "day" || view.phase === "dawn");
 
   document.getElementById("st-code-chip").textContent = view.code;
+  document.getElementById("btn-undo").disabled = !view.can_undo;
   document.getElementById("st-meta").textContent = `${view.script.name} · ${view.seats.length}人 · ${view.settings.vote_mode === "phone" ? "手机投票" : "线下举手"}`;
 
   const phaseEl = document.getElementById("st-phase");

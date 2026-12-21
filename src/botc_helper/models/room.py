@@ -15,6 +15,7 @@ class Reminder(BaseModel):
     label: str
     single_round: bool = False
     source_seat: int | None = None
+    expires: Literal["dawn", "dusk", "manual"] = "manual"
 
 
 class ChoosePrompt(BaseModel):
@@ -51,6 +52,8 @@ class Seat(BaseModel):
     role_id: str | None = None
     apparent_role_id: str | None = None
     original_role_id: str | None = None
+    alignment: Literal["good", "evil"] | None = None
+    is_traveller: bool = False
     alive: bool = True
     ghost_vote_used: bool = False
     reminders: list[Reminder] = Field(default_factory=list)
@@ -76,6 +79,7 @@ class RoomSettings(BaseModel):
     script_id: str = "trouble_brewing"
     vote_mode: VoteMode = "offline"
     reveal_on_end: bool = True
+    uniform_night_cards: bool = True
 
 
 class Room(BaseModel):
@@ -97,6 +101,8 @@ class Room(BaseModel):
     seats: list[Seat] = Field(default_factory=list)
     bluffs: list[str] = Field(default_factory=list)
     red_herring_seat: int | None = None
+    fabled_ids: list[str] = Field(default_factory=list)
+    loric_ids: list[str] = Field(default_factory=list)
     setup_warnings: list[str] = Field(default_factory=list)
 
     # Night & Dawn tracking
@@ -107,6 +113,7 @@ class Room(BaseModel):
     pending_dawn_notes: list[str] = Field(default_factory=list)
     night_killed_seats: list[int] = Field(default_factory=list)
     dawn_deaths: list[int] = Field(default_factory=list)
+    pending_sw_notify_seat: int | None = None
 
     # Day tracking
     executed_today_seat: int | None = None
@@ -116,7 +123,11 @@ class Room(BaseModel):
     on_the_block_votes: int = 0
     tied_votes: int = 0
     active_nomination: dict[str, Any] | None = None
+    active_exile: dict[str, Any] | None = None
+    day_nominations_history: list[dict[str, Any]] = Field(default_factory=list)
     day_alerts: list[str] = Field(default_factory=list)
+    timer_ends_at: float | None = None
+    timer_label: str = ""
 
     # Endgame
     winner: Literal["good", "evil"] | None = None

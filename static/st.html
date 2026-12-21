@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>说书人魔典 - 血染钟楼</title>
-  <link rel="stylesheet" href="__BASE__/static/css/app.css" />
+  <link rel="stylesheet" href="__BASE__/static/css/app.css?v=__ASSET_VER__" />
   <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
 </head>
 <body>
@@ -15,10 +15,13 @@
       <span class="ws-dot" id="st-ws-dot" title="连接状态"></span>
     </div>
     <div class="header-right">
-      <button type="button" id="btn-toggle-view" class="icon-btn" title="切换环形/列表视图"></button>
-      <button type="button" id="btn-open-qr" class="icon-btn" title="扫码邀请与大屏链接"></button>
-      <button type="button" id="btn-open-settings" class="icon-btn" title="不在场身份、干扰项与设置"></button>
-      <button type="button" id="btn-open-logs" class="icon-btn" title="复盘日志与导出"></button>
+      <button type="button" id="btn-undo" class="icon-btn" title="撤销上一步" aria-label="撤销上一步" disabled></button>
+      <button type="button" id="btn-rotate-board" class="icon-btn" title="翻转圆桌 180°" aria-label="翻转圆桌 180°"></button>
+      <button type="button" id="btn-privacy-mask" class="icon-btn" title="一键隐藏魔典防偷窥" aria-label="一键隐藏魔典防偷窥"></button>
+      <button type="button" id="btn-toggle-view" class="icon-btn" title="切换环形/列表视图" aria-label="切换视图"></button>
+      <button type="button" id="btn-open-qr" class="icon-btn" title="扫码邀请与大屏链接" aria-label="二维码"></button>
+      <button type="button" id="btn-open-settings" class="icon-btn" title="不在场身份、干扰项与设置" aria-label="设置"></button>
+      <button type="button" id="btn-open-logs" class="icon-btn" title="复盘日志与导出" aria-label="日志"></button>
     </div>
   </header>
 
@@ -79,7 +82,7 @@
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <h3 id="seat-sheet-title">座位详情</h3>
-        <button type="button" id="seat-sheet-close" class="icon-btn"></button>
+        <button type="button" id="seat-sheet-close" class="icon-btn" aria-label="关闭"></button>
       </div>
       <div class="sheet-body" id="seat-sheet-body"></div>
     </div>
@@ -91,7 +94,7 @@
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <h3>魔典设置</h3>
-        <button type="button" id="settings-sheet-close" class="icon-btn"></button>
+        <button type="button" id="settings-sheet-close" class="icon-btn" aria-label="关闭"></button>
       </div>
       <div class="sheet-body" id="settings-sheet-body"></div>
     </div>
@@ -106,7 +109,7 @@
         <div class="row">
           <button type="button" id="btn-export-txt" class="secondary sm">导出 TXT</button>
           <button type="button" id="btn-export-json" class="secondary sm">导出 JSON</button>
-          <button type="button" id="logs-sheet-close" class="icon-btn"></button>
+          <button type="button" id="logs-sheet-close" class="icon-btn" aria-label="关闭"></button>
         </div>
       </div>
       <div class="sheet-body" id="logs-sheet-body"></div>
@@ -118,7 +121,7 @@
     <div class="modal-panel">
       <div class="space-between" style="margin-bottom:12px;">
         <h3 style="margin:0;">扫码入座与大屏</h3>
-        <button type="button" id="qr-modal-close" class="icon-btn"></button>
+        <button type="button" id="qr-modal-close" class="icon-btn" aria-label="关闭"></button>
       </div>
       <div class="field">
         <label for="st-base-select">局域网 / 公网基地址（多网卡可切换）</label>
@@ -145,6 +148,13 @@
     </div>
   </div>
 
-  <script type="module" src="__BASE__/static/js/st.js"></script>
+  <!-- 防偷窥全屏遮罩 -->
+  <div id="st-privacy-overlay" class="privacy-overlay hidden" role="button" tabindex="0" aria-label="点击恢复显示魔典">
+    <div id="st-privacy-ico"></div>
+    <div style="font-size:18px; font-weight:800; color:#f6df8f;">魔典已隐藏（防偷窥）</div>
+    <div class="muted">点击屏幕任意位置恢复显示</div>
+  </div>
+
+  <script type="module" src="__BASE__/static/js/st.js?v=__ASSET_VER__"></script>
 </body>
 </html>

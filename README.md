@@ -59,7 +59,7 @@ TRUST_PROXY_HEADERS=true
 RATE_LIMIT_ENABLED=true
 ```
 
-- 挂载在反向代理子路径时（例如 `https://example.com/botc`）：设置 `PUBLIC_BASE_URL=https://example.com` 和 `APP_ROOT_PATH=/botc`，并配置反向代理剥离 `/botc` 前缀（见 `deploy/nginx.conf` 与 `deploy/Caddyfile`）。
+- 挂载在反向代理子路径时（例如 `https://example.com/botc`）：设置 `PUBLIC_BASE_URL=https://example.com` 和 `APP_ROOT_PATH=/botc`，并配置反向代理剥离 `/botc` 前缀（见 `deploy/nginx.conf` 与 `deploy/Caddyfile`）。Nginx 反代子路径需配置 `absolute_redirect off;` 与 `location = /botc { return 301 /botc/; }`，防止无尾斜杠访问时 HTTPS 降级为 HTTP 导致防息屏（`wakeLock`）失效。
 
 ### Docker 部署
 
