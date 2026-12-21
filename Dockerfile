@@ -1,6 +1,12 @@
-FROM python:3.12-slim
+ARG PYTHON_IMAGE=python:3.12-slim
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:latest
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+FROM ${UV_IMAGE} AS uv_bin
+FROM ${PYTHON_IMAGE}
+
+ARG UV_INDEX_URL=
+
+COPY --from=uv_bin /uv /usr/local/bin/uv
 
 WORKDIR /app
 
@@ -8,13 +14,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN if [ -n "$UV_INDEX_URL" ]; then \
+      uv sync --frozen --no-dev --no-install-project --default-index "$UV_INDEX_URL"; \
+    else \
+      uv sync --frozen --no-dev --no-install-project; \
+    fi
 
 COPY src ./src
 COPY static ./static
 COPY data/scripts ./data/scripts
 
-RUN uv sync --frozen --no-dev
+RUN if [ -n "$UV_INDEX_URL" ]; then \
+      uv sync --frozen --no-dev --default-index "$UV_INDEX_URL"; \
+    else \
+      uv sync --frozen --no-dev; \
+    fi
 
 VOLUME /app/data/runtime
 

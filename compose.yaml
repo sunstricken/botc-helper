@@ -1,0 +1,14 @@
+services:
+  botc-helper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: botc-helper
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - /srv/botc-helper/runtime:/app/data/runtime
+    mem_limit: 512m
