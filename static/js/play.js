@@ -6,6 +6,7 @@ import {
   createRoomSocket,
   escapeHtml,
   phaseLabel,
+  removeRecentRoom,
   requestWakeLock,
   saveRecentRoom,
   showToast,
@@ -161,6 +162,18 @@ function renderGrimoireTable(grimoire) {
     </div>`;
 }
 
+function showPlayerRoomClosed(reason) {
+  localStorage.removeItem(TOKEN_KEY);
+  removeRecentRoom(code);
+  document.getElementById("p-main").classList.add("hidden");
+  document.getElementById("p-bottom-nav").classList.add("hidden");
+  document.getElementById("p-rename-btn").classList.add("hidden");
+  document.getElementById("p-join-card").classList.add("hidden");
+  const reasonEl = document.getElementById("p-closed-reason");
+  if (reasonEl) reasonEl.textContent = reason || "该房间已被解散或因长时间闲置自动销毁。";
+  document.getElementById("p-closed-card").classList.remove("hidden");
+}
+
 async function loadPublicMeta() {
   const metaEl = document.getElementById("p-join-meta");
   const seatField = document.getElementById("p-seat-field");
@@ -195,7 +208,11 @@ async function loadPublicMeta() {
       seatSel.innerHTML = "";
     }
   } catch (err) {
-    metaEl.textContent = err.message || "房间不存在或已归档";
+    if ((err.message || "").includes("不存在") || (err.message || "").includes("已解散")) {
+      showPlayerRoomClosed(err.message || "房间不存在或已解散");
+      return;
+    }
+    metaEl.textContent = err.message || "房间不存在或已解散";
     seatField.classList.add("hidden");
     nameInput.disabled = true;
     seatSel.disabled = true;
@@ -877,9 +894,14 @@ function startSocket() {
       document.getElementById("p-main").classList.add("hidden");
       document.getElementById("p-bottom-nav").classList.add("hidden");
       document.getElementById("p-rename-btn").classList.add("hidden");
+      document.getElementById("p-closed-card").classList.add("hidden");
       document.getElementById("p-join-card").classList.remove("hidden");
       loadPublicMeta();
       showToast(msg);
+    },
+    onRoomClosed: (reason) => {
+      showPlayerRoomClosed(reason);
+      showToast(reason);
     },
   });
 }

@@ -518,6 +518,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             script_public=manager.get_script_public(script.id),
         )
 
+    @app.delete("/api/v1/rooms/{code}")
+    async def dissolve_room_endpoint(
+        code: str,
+        x_st_token: str | None = Header(default=None, alias="X-ST-Token"),
+    ) -> dict[str, Any]:
+        rt = _require_room(code)
+        if not manager.verify_st_token(rt.room, x_st_token):
+            raise HTTPException(status_code=401, detail="无效的说书人密钥")
+        room_code = rt.room.code
+        async with rt.lock:
+            await asyncio.to_thread(manager.dissolve_room, room_code)
+        await hub.close_room(room_code, reason="说书人已解散房间", close_code=4010)
+        return {"ok": True, "dissolved": True, "code": room_code}
+
     @app.post("/api/v1/rooms/{code}/join")
     async def join_room(
         code: str, body: JoinRoomRequest, request: Request

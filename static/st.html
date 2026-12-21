@@ -40,6 +40,13 @@
       </form>
     </div>
 
+    <!-- 房间已解散/过期卡片 -->
+    <div id="st-closed-card" class="card card-gold hidden" style="max-width:420px; margin:40px auto; text-align:center;">
+      <h3 style="margin-top:0;">房间已解散</h3>
+      <div class="muted" id="st-closed-reason" style="margin-bottom:16px;">该房间已被解散或因长时间闲置自动销毁。</div>
+      <a id="st-closed-home" href="__BASE__/" class="btn primary lg" style="display:inline-flex; width:100%; justify-content:center; text-decoration:none;">返回首页</a>
+    </div>
+
     <!-- 主工作区 -->
     <div id="st-main" class="hidden">
       <div id="st-alerts-strip" class="alerts-strip hidden"></div>
@@ -158,6 +165,30 @@
           <button type="button" id="copy-board-url" class="secondary sm">复制</button>
           <button type="button" id="open-board-url" class="gold sm">打开</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 解散房间确认弹窗 -->
+  <div id="dissolve-modal" class="modal-backdrop hidden">
+    <div class="modal-panel" style="max-width:420px;">
+      <div class="space-between" style="margin-bottom:10px;">
+        <h3 style="margin:0; color:#fca5a5;">解散房间</h3>
+        <button type="button" id="dissolve-modal-close" class="icon-btn" aria-label="关闭"></button>
+      </div>
+      <div class="muted" style="font-size:13px; line-height:1.55; margin-bottom:12px;">
+        解散后所有玩家与公共大屏将立即断开连接，房间码 <strong class="mono">__ROOM_CODE__</strong> 将失效且房间数据会被删除（不可恢复）。
+      </div>
+      <div id="dissolve-log-tip" class="card-sub stack hidden" style="margin-bottom:12px; gap:8px;">
+        <div style="font-size:12px; color:#fde68a;">检测到本房间已有对局日志，建议先导出复盘记录：</div>
+        <div class="row">
+          <button type="button" id="dissolve-exp-txt" class="secondary sm" style="flex:1;">导出 TXT</button>
+          <button type="button" id="dissolve-exp-json" class="gold sm" style="flex:1;">导出 JSON</button>
+        </div>
+      </div>
+      <div class="row" style="gap:8px;">
+        <button type="button" id="dissolve-cancel-btn" class="secondary" style="flex:1;">取消</button>
+        <button type="button" id="dissolve-confirm-btn" class="primary" style="flex:1; background:#991b1b; border-color:#ef4444;">确认解散房间</button>
       </div>
     </div>
   </div>

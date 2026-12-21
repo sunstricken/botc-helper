@@ -6,6 +6,7 @@ import {
   createRoomSocket,
   escapeHtml,
   phaseLabel,
+  removeRecentRoom,
   saveRecentRoom,
   teamBadgeClass,
   teamLabel,
@@ -255,6 +256,20 @@ function render(view) {
   }
 }
 
+function showBoardRoomClosed(reason) {
+  removeRecentRoom(code);
+  document.getElementById("b-ring").classList.add("hidden");
+  document.getElementById("b-timer-bar").classList.add("hidden");
+  document.getElementById("b-nom-history").classList.add("hidden");
+  document.getElementById("b-qr-float").classList.add("hidden");
+  document.getElementById("b-reveal-btn").classList.add("hidden");
+  const reasonEl = document.getElementById("b-closed-reason");
+  if (reasonEl) reasonEl.textContent = reason || "该房间已被解散或因长时间闲置自动销毁。";
+  document.getElementById("b-closed-card").classList.remove("hidden");
+  document.getElementById("b-ws").textContent = "已解散";
+  document.getElementById("b-ws-dot").className = "ws-dot offline";
+}
+
 createRoomSocket({
   code,
   role: "board",
@@ -267,5 +282,8 @@ createRoomSocket({
   onAuthError: (msg) => {
     document.getElementById("b-ws").textContent = msg;
     document.getElementById("b-ws-dot").className = "ws-dot offline";
+  },
+  onRoomClosed: (reason) => {
+    showBoardRoomClosed(reason);
   },
 });

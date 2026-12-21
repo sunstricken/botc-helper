@@ -100,6 +100,7 @@ async def dispatch(
         "push_choose",
         "reroll_suggestion",
         "set_timer",
+        "dissolve_room",
     }
 
     async with rt.lock:
@@ -1173,18 +1174,34 @@ async def dispatch(
             room.win_suggestion = None
             _add_log(rt, f"游戏结束：{reason}", visibility="public")
 
+        elif action == "dissolve_room":
+            dissolved_code = room.code
+            await asyncio.to_thread(manager.dissolve_room, dissolved_code)
+            undo_snapshot = None
+            dissolved = True
+
         else:
             raise CommandError(f"未知或未启用的操作: {action}")
 
-        if undo_snapshot is not None:
-            rt.undo_stack.append(undo_snapshot)
-            if len(rt.undo_stack) > 10:
-                rt.undo_stack.pop(0)
-            rt.redo_stack.clear()
+        if locals().get("dissolved"):
+            room_code_to_close = room.code
+        else:
+            room_code_to_close = None
+            if undo_snapshot is not None:
+                rt.undo_stack.append(undo_snapshot)
+                if len(rt.undo_stack) > 10:
+                    rt.undo_stack.pop(0)
+                rt.redo_stack.clear()
 
-        room.version += 1
-        room.last_active = time.time()
-        await asyncio.to_thread(manager.storage.save_room, room)
+            room.version += 1
+            room.last_active = time.time()
+            await asyncio.to_thread(manager.storage.save_room, room)
+
+    if room_code_to_close is not None:
+        await hub.close_room(
+            room_code_to_close, reason="说书人已解散房间", close_code=4010
+        )
+        return {"dissolved": True, "code": room_code_to_close}
 
     if kicked_seat is not None:
         await hub.disconnect_seat(room.code, kicked_seat)

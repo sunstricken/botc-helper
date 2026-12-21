@@ -8,6 +8,7 @@ import {
   createRoomSocket,
   escapeHtml,
   phaseLabel,
+  removeRecentRoom,
   saveRecentRoom,
   showToast,
   teamBadgeClass,
@@ -137,6 +138,7 @@ document.getElementById("settings-sheet-close").innerHTML = uiIcon("close", 18);
 document.getElementById("logs-sheet-close").innerHTML = uiIcon("close", 18);
 document.getElementById("script-sheet-close").innerHTML = uiIcon("close", 18);
 document.getElementById("qr-modal-close").innerHTML = uiIcon("close", 18);
+document.getElementById("dissolve-modal-close").innerHTML = uiIcon("close", 18);
 
 function getToken() {
   return localStorage.getItem(TOKEN_KEY);
@@ -235,6 +237,7 @@ const settingsSheet = document.getElementById("settings-sheet");
 const logsSheet = document.getElementById("logs-sheet");
 const scriptSheet = document.getElementById("script-sheet");
 const qrModal = document.getElementById("qr-modal");
+const dissolveModal = document.getElementById("dissolve-modal");
 
 const closeSeatSheet = () => {
   inspectedSeatNum = null;
@@ -244,18 +247,66 @@ const closeSettingsSheet = () => settingsSheet.classList.add("hidden");
 const closeLogsSheet = () => logsSheet.classList.add("hidden");
 const closeScriptSheet = () => scriptSheet.classList.add("hidden");
 const closeQrModal = () => qrModal.classList.add("hidden");
+const closeDissolveModal = () => dissolveModal.classList.add("hidden");
 
 bindSheetClose(seatSheet, closeSeatSheet);
 bindSheetClose(settingsSheet, closeSettingsSheet);
 bindSheetClose(logsSheet, closeLogsSheet);
 bindSheetClose(scriptSheet, closeScriptSheet);
 bindSheetClose(qrModal, closeQrModal);
+bindSheetClose(dissolveModal, closeDissolveModal);
 
 document.getElementById("seat-sheet-close").addEventListener("click", closeSeatSheet);
 document.getElementById("settings-sheet-close").addEventListener("click", closeSettingsSheet);
 document.getElementById("logs-sheet-close").addEventListener("click", closeLogsSheet);
 document.getElementById("script-sheet-close").addEventListener("click", closeScriptSheet);
 document.getElementById("qr-modal-close").addEventListener("click", closeQrModal);
+document.getElementById("dissolve-modal-close").addEventListener("click", closeDissolveModal);
+document.getElementById("dissolve-cancel-btn").addEventListener("click", closeDissolveModal);
+document.getElementById("dissolve-exp-txt").addEventListener("click", () => downloadLog("text"));
+document.getElementById("dissolve-exp-json").addEventListener("click", () => downloadLog("json"));
+
+function showStRoomClosed(reason) {
+  localStorage.removeItem(TOKEN_KEY);
+  removeRecentRoom(code);
+  closeSeatSheet();
+  closeSettingsSheet();
+  closeLogsSheet();
+  closeScriptSheet();
+  closeQrModal();
+  closeDissolveModal();
+  document.getElementById("st-main").classList.add("hidden");
+  document.getElementById("st-mobile-nav").classList.add("hidden");
+  document.getElementById("st-auth-card").classList.add("hidden");
+  const reasonEl = document.getElementById("st-closed-reason");
+  if (reasonEl) reasonEl.textContent = reason || "该房间已被解散或因长时间闲置自动销毁。";
+  document.getElementById("st-closed-card").classList.remove("hidden");
+}
+
+function openDissolveModal() {
+  const hasLogs = Boolean(latestView && Array.isArray(latestView.logs) && latestView.logs.length > 0);
+  document.getElementById("dissolve-log-tip").classList.toggle("hidden", !hasLogs);
+  dissolveModal.classList.remove("hidden");
+}
+
+document.getElementById("dissolve-confirm-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("dissolve-confirm-btn");
+  const token = getToken();
+  btn.disabled = true;
+  try {
+    await apiFetch(`/api/v1/rooms/${encodeURIComponent(code)}`, {
+      method: "DELETE",
+      headers: token ? { "X-ST-Token": token } : {},
+    });
+    if (socket) socket.close();
+    showStRoomClosed("你已主动解散该房间，所有玩家与大屏已断开。");
+    showToast("房间已解散");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 document.getElementById("btn-open-script").addEventListener("click", () => {
   scriptSheet.classList.remove("hidden");
@@ -1399,6 +1450,7 @@ function renderDock(view) {
         <button type="button" id="end-exp-json" class="gold" style="flex:1;">${uiIcon("download", 15)}导出 JSON</button>
       </div>
       <button type="button" id="end-reset-game" class="primary lg" style="width:100%;">原班人马再来一局</button>
+      <button type="button" id="end-dissolve-room" class="ghost" style="width:100%; color:#fca5a5; border:1px solid rgba(239,68,68,0.45);">${uiIcon("trash", 15)}解散并关闭房间</button>
     </div>
   `;
   document.getElementById("end-exp-txt").addEventListener("click", () => downloadLog("text"));
@@ -1408,6 +1460,7 @@ function renderDock(view) {
       act("reset_game", {});
     }
   });
+  document.getElementById("end-dissolve-room").addEventListener("click", openDissolveModal);
 }
 
 // Seat Inspector Sheet
@@ -1841,8 +1894,9 @@ function renderSettingsSheet(view) {
         }
       </div>
 
-      <div class="card-sub">
+      <div class="card-sub stack" style="gap:8px;">
         <button type="button" id="set-reset-game" class="primary" style="width:100%;">原班人马再来一局</button>
+        <button type="button" id="set-dissolve-room" class="ghost" style="width:100%; color:#fca5a5; border:1px solid rgba(239,68,68,0.45);">${uiIcon("trash", 15)}解散房间</button>
       </div>
     </div>
   `;
@@ -1874,6 +1928,10 @@ function renderSettingsSheet(view) {
       act("reset_game", {});
       closeSettingsSheet();
     }
+  });
+  document.getElementById("set-dissolve-room").addEventListener("click", () => {
+    closeSettingsSheet();
+    openDissolveModal();
   });
   body.querySelectorAll(".bluff-sel").forEach((sel) => {
     sel.addEventListener("change", () => {
@@ -2067,8 +2125,13 @@ function startSocket() {
       localStorage.removeItem(TOKEN_KEY);
       document.getElementById("st-main").classList.add("hidden");
       document.getElementById("st-mobile-nav").classList.add("hidden");
+      document.getElementById("st-closed-card").classList.add("hidden");
       document.getElementById("st-auth-card").classList.remove("hidden");
       showToast(msg);
+    },
+    onRoomClosed: (reason) => {
+      showStRoomClosed(reason);
+      showToast(reason);
     },
   });
 }

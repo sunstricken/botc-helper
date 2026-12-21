@@ -26,6 +26,11 @@
     </div>
 
     <div class="board-stage" style="flex-direction:column; gap:12px;">
+      <div id="b-closed-card" class="card card-gold hidden" style="max-width:420px; width:100%; text-align:center;">
+        <h3 style="margin-top:0;">房间已解散</h3>
+        <div class="muted" id="b-closed-reason" style="margin-bottom:16px;">该房间已被解散或因长时间闲置自动销毁。</div>
+        <a id="b-closed-home" href="__BASE__/" class="btn primary lg" style="display:inline-flex; width:100%; justify-content:center; text-decoration:none;">返回首页</a>
+      </div>
       <div id="b-timer-bar" class="badge gold hidden" style="font-size:16px; padding:6px 16px;"></div>
       <div id="b-ring" style="width:100%;"></div>
       <div id="b-nom-history" class="card hidden" style="max-width:720px; width:100%; padding:10px 14px;"></div>

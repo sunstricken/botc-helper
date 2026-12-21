@@ -86,6 +86,15 @@ export function saveRecentRoom({ code, role, scriptName = "" }) {
   } catch (_) {}
 }
 
+export function removeRecentRoom(code) {
+  if (!code) return;
+  try {
+    const norm = String(code).toUpperCase();
+    const list = getRecentRooms().filter((x) => String(x.code || "").toUpperCase() !== norm);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
 export function bindSheetClose(backdropEl, onClose) {
   if (!backdropEl || backdropEl.dataset.closeBound === "1") return;
   backdropEl.dataset.closeBound = "1";
@@ -246,15 +255,36 @@ export async function apiFetch(path, options = {}) {
   return data;
 }
 
-export function createRoomSocket({ code, role, getToken, onState, onStatus, onAuthError }) {
+export function createRoomSocket({
+  code,
+  role,
+  getToken,
+  onState,
+  onStatus,
+  onAuthError,
+  onRoomClosed,
+}) {
   let ws = null;
   let closedByUser = false;
+  let roomClosedHandled = false;
   let backoffMs = 1000;
   let lastMessageTs = Date.now();
   let watchdogTimer = null;
   let clientPingTimer = null;
   let reqSeq = 1;
   const pending = new Map();
+
+  function handleRoomClosed(reason) {
+    if (roomClosedHandled) return;
+    roomClosedHandled = true;
+    closedByUser = true;
+    clearTimers();
+    for (const [, p] of pending) p.reject(new Error(reason || "房间已解散"));
+    pending.clear();
+    setStatus("已解散", "offline");
+    if (onRoomClosed) onRoomClosed(reason || "房间已解散");
+    else if (onAuthError) onAuthError(reason || "房间已解散");
+  }
 
   function setStatus(text, state = "connecting") {
     if (onStatus) onStatus(text, state);
@@ -323,6 +353,8 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
           if (msg.ok) resolver.resolve(msg.result);
           else resolver.reject(new Error(msg.error || "操作失败"));
         }
+      } else if (msg.type === "room_closed") {
+        handleRoomClosed(msg.reason || "房间已解散");
       } else if (msg.type === "error") {
         if (onAuthError) onAuthError(msg.detail || "鉴权失败");
       }
@@ -332,10 +364,19 @@ export function createRoomSocket({ code, role, getToken, onState, onStatus, onAu
       clearTimers();
       for (const [, p] of pending) p.reject(new Error("连接已断开"));
       pending.clear();
-      if (ev.code === 4001 || ev.code === 4002 || ev.code === 4004) {
+      if (roomClosedHandled) return;
+      if (ev.code === 4010 || ev.code === 4004) {
+        handleRoomClosed(ev.reason || "房间不存在或已解散");
+        return;
+      }
+      if (ev.code === 4001 || ev.code === 4002) {
         setStatus(ev.reason || "已拒绝", "offline");
         if (onAuthError) onAuthError(ev.reason || "连接被拒绝");
         return;
+      }
+      if (ev.code === 4029) {
+        setStatus("连接数已满", "offline");
+        backoffMs = Math.max(backoffMs, 5000);
       }
       scheduleReconnect();
     };
