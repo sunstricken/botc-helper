@@ -85,7 +85,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="血染钟楼面杀辅助器",
         version="0.1.0",
-        root_path=cfg.app_root_path,
         lifespan=lifespan,
     )
     app.state.settings = cfg

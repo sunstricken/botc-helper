@@ -61,3 +61,7 @@ def test_root_path_prefix_on_all_pages(tmp_path: Path):
             assert 'base: "/botc"' in res.text
             assert "/botc/static/css/app.css" in res.text
             assert "__BASE__" not in res.text
+        # Behind a prefix-stripping reverse proxy, backend receives unprefixed /static/...
+        for asset in ASSETS:
+            res = c.get(asset)
+            assert res.status_code == 200, asset
