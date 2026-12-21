@@ -86,6 +86,22 @@ def start_nomination(
         "passed": False,
     }
 
+    # Witch curse check on nomination (must have > 3 alive players)
+    alive_count_now = len([s for s in room.seats if s.alive and not s.is_traveller])
+    if alive_count_now > 3 and any(
+        r.role_id == "witch" and r.label == "被诅咒" for r in nominator.reminders
+    ):
+        ctx_w = NightContext(room=room, script=script)
+        has_live_witch = any(
+            s.alive and s.role_id == "witch" and not ctx_w.is_impaired(s)
+            for s in room.seats
+        )
+        if has_live_witch:
+            room.active_nomination["witch_cursed_seat"] = nominator_sn
+            alerts.append(
+                f"女巫诅咒触发：{nominator_sn}号({nominator.name}) 发起提名，立即死亡！"
+            )
+
     # Virgin check on first nomination (must be alive)
     if nominee.alive and nominee.role_id == "virgin":
         already_used = any(
@@ -237,6 +253,26 @@ def handle_death_triggers(
 
     dead_role = script.get_role(dead_seat.role_id or "")
     if dead_role and dead_role.team == "demon":
+        # Zombuul first death is a fake death (appears dead, still lives & registers as dead)
+        if (
+            dead_seat.role_id == "zombuul"
+            and not ctx.is_impaired(dead_seat)
+            and not any(r.role_id == "zombuul" and r.label == "假死" for r in dead_seat.reminders)
+        ):
+            dead_seat.reminders.append(
+                Reminder(
+                    id=uuid.uuid4().hex[:8],
+                    role_id="zombuul",
+                    label="假死",
+                    single_round=False,
+                )
+            )
+            alerts.append(
+                f"僵怖 {dead_seat.seat_num}号({dead_seat.name}) 首次死亡：实际仍存活（已贴「假死」标记，对外当作死亡）。"
+            )
+            room.win_suggestion = check_win_suggestion(room, script)
+            return alerts
+
         alive_before = len([s for s in room.seats if s.alive and not s.is_traveller]) + (
             0 if dead_seat.is_traveller else 1
         )

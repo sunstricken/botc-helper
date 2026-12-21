@@ -74,7 +74,10 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
                     minions = [
                         s.seat_num
                         for s in room.seats
-                        if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "minion"
+                        if not s.is_traveller
+                        and s.role_id != "marionette"
+                        and (r := ctx.real_role(s))
+                        and r.team == "minion"
                     ]
                     queue.append(
                         {
@@ -167,6 +170,28 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
                         "text": f"酒鬼以为是「{eff_role.name}」：正常唤醒，请给错误信息",
                     }
                 )
+            elif seat.role_id == "marionette":
+                highlights.append(
+                    {
+                        "type": "marionette",
+                        "text": f"提线木偶以为是「{eff_role.name}」：正常唤醒，请给错误信息",
+                    }
+                )
+            elif seat.role_id == "lunatic":
+                fake_d = script.get_role(seat.apparent_role_id or "")
+                highlights.append(
+                    {
+                        "type": "lunatic",
+                        "text": f"疯子以为是「{fake_d.name if fake_d else '恶魔'}」：不会造成真实死亡，请将选择转告真恶魔",
+                    }
+                )
+            if ctx.vortox_active() and eff_role.team == "townsfolk":
+                highlights.append(
+                    {
+                        "type": "vortox",
+                        "text": "涡流在场：镇民必须获得错误信息",
+                    }
+                )
             if ctx.has_reminder(seat, "中毒"):
                 highlights.append(
                     {
@@ -227,11 +252,18 @@ def build_team_info_texts(
     """Build first-night minion or demon info messages per recipient seat."""
     ctx = NightContext(room=room, script=script)
     minions = [
-        s for s in room.seats if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "minion"
+        s
+        for s in room.seats
+        if not s.is_traveller
+        and s.role_id != "marionette"
+        and (r := ctx.real_role(s))
+        and r.team == "minion"
     ]
     demons = [
         s for s in room.seats if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "demon"
     ]
+    lunatics = [s for s in room.seats if s.role_id == "lunatic"]
+    marionettes = [s for s in room.seats if s.role_id == "marionette"]
 
     results: list[tuple[int, str]] = []
     if kind == "minion_info":
@@ -260,11 +292,21 @@ def build_team_info_texts(
             r = script.get_role(bid)
             bluff_names.append(r.name if r else bid)
         bluff_str = "、".join(bluff_names) if bluff_names else "无"
+        extra_parts: list[str] = []
+        if lunatics:
+            extra_parts.append(
+                "疯子是：" + "、".join(f"{x.seat_num}号({x.name})" for x in lunatics)
+            )
+        if marionettes:
+            extra_parts.append(
+                "提线木偶是：" + "、".join(f"{x.seat_num}号({x.name})" for x in marionettes)
+            )
+        extra_str = ("；" + "；".join(extra_parts)) if extra_parts else ""
         for d in demons:
             results.append(
                 (
                     d.seat_num,
-                    f"【恶魔信息】你的爪牙：{minion_str}；不在场善良身份：{bluff_str}。",
+                    f"【恶魔信息】你的爪牙：{minion_str}；不在场善良身份：{bluff_str}{extra_str}。",
                 )
             )
     return results
@@ -323,7 +365,12 @@ def compute_suggestion_for_step(
     if not eff_role:
         return InfoSuggestion(text="今晚你没有获得信息")
     handler = get_handler(eff_role)
-    return handler.suggest_info(ctx, seat, choices)
+    sug = handler.suggest_info(ctx, seat, choices)
+    if ctx.vortox_active() and eff_role.team == "townsfolk":
+        sug.reliable = False
+        if "涡流在场：镇民必须获得错误信息" not in sug.notes:
+            sug.notes.append("涡流在场：镇民必须获得错误信息")
+    return sug
 
 
 def apply_decision_for_step(
@@ -361,7 +408,11 @@ def apply_decision_for_step(
                 ("cerenovus", "疯狂"),
             ):
                 expires = "dusk"
-            elif (role_id, label) in (("monk", "被保护"), ("innkeeper", "被保护")) or label == "死亡":
+            elif (role_id, label) in (
+                ("monk", "被保护"),
+                ("innkeeper", "被保护"),
+                ("lunatic", "攻击"),
+            ) or label == "死亡":
                 expires = "dawn"
             target.reminders.append(
                 Reminder(
@@ -392,6 +443,11 @@ def apply_decision_for_step(
                 target.original_role_id = target.role_id
             target.role_id = new_role_id
             target.apparent_role_id = None
+
+    for target_sn, new_align in effect.alignment_changes:
+        target = ctx.seat_by_num(target_sn)
+        if target and new_align in ("good", "evil"):
+            target.alignment = new_align  # type: ignore[assignment]
 
     for note in effect.notes:
         if note not in room.pending_dawn_notes:

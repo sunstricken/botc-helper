@@ -415,7 +415,31 @@ async def dispatch(
                     in_play = {s.role_id for s in room.seats if s.role_id}
                     candidates = [
                         r for r in script.roles_by_team("townsfolk") if r.id not in in_play
+                    ] or script.roles_by_team("townsfolk")
+                    if candidates:
+                        seat.apparent_role_id = candidates[0].id
+            elif role_id == "lunatic":
+                if not seat.apparent_role_id or (
+                    (ar := script.get_role(seat.apparent_role_id)) and ar.team != "demon"
+                ):
+                    in_play_demons = [
+                        r
+                        for s in room.seats
+                        if s.role_id and (r := script.get_role(s.role_id)) and r.team == "demon"
                     ]
+                    candidates = in_play_demons or script.roles_by_team("demon")
+                    if candidates:
+                        seat.apparent_role_id = candidates[0].id
+            elif role_id == "marionette":
+                if not seat.apparent_role_id or (
+                    (ar := script.get_role(seat.apparent_role_id))
+                    and ar.team not in ("townsfolk", "outsider")
+                ):
+                    in_play = {s.role_id for s in room.seats if s.role_id}
+                    good_pool = script.roles_by_team("townsfolk") + script.roles_by_team("outsider")
+                    candidates = [
+                        r for r in good_pool if r.id not in in_play and r.id != "drunk"
+                    ] or [r for r in good_pool if r.id != "drunk"]
                     if candidates:
                         seat.apparent_role_id = candidates[0].id
             else:
@@ -429,22 +453,27 @@ async def dispatch(
                 f"设置 {seat.seat_num}号({seat.name}) 角色为 {role_obj.name if role_obj else '未分配'}",
             )
 
-        elif action == "set_drunk_fake":
+        elif action in ("set_drunk_fake", "set_apparent_role"):
             if room.phase == "ended":
-                raise CommandError("游戏已结束，不可修改酒鬼伪装")
+                raise CommandError("游戏已结束，不可修改伪装角色")
             seat_num = int(data.get("seat_num", 0))
             apparent_id = str(data.get("apparent_role_id", "")).strip()
             seat = _find_seat(rt, seat_num)
-            if seat.role_id != "drunk":
-                raise CommandError("只有酒鬼座位可以设置伪装镇民")
+            allowed_teams = setup_engine.MISLED_ROLE_TEAMS.get(seat.role_id or "")
+            if not allowed_teams:
+                raise CommandError("只有酒鬼、疯子或提线木偶可以设置伪装身份")
             role_obj = script.get_role(apparent_id)
-            if not role_obj or role_obj.team != "townsfolk":
-                raise CommandError("酒鬼伪装必须是当前剧本中的镇民角色")
+            if not role_obj or role_obj.team not in allowed_teams:
+                raise CommandError("所选伪装身份不符合该角色允许的类型")
             seat.apparent_role_id = apparent_id
             room.setup_warnings = setup_engine.validate_setup(room, script)
             if room.phase == "night":
                 night_engine.build_night_queue(room, script)
-            _add_log(rt, f"设置酒鬼 {seat.seat_num}号 以为的角色为 {role_obj.name}")
+            real_obj = script.get_role(seat.role_id or "")
+            _add_log(
+                rt,
+                f"设置{real_obj.name if real_obj else seat.role_id} {seat.seat_num}号 以为的角色为 {role_obj.name}",
+            )
 
         elif action == "set_bluffs":
             if room.phase not in ("lobby", "setup"):

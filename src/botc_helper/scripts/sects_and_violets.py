@@ -22,19 +22,28 @@ class ClockmakerHandler(RoleHandler):
         return ctx.is_first_night and seat.alive
 
     def suggest_info(self, ctx: NightContext, seat: Seat, choices: list[int]) -> InfoSuggestion:
-        seats = [s for s in ctx.room.seats if not s.is_traveller]
+        # Travellers count as seats for step distance, but do NOT count as Minions/Demons
+        seats = ctx.room.seats
         n = len(seats)
-        demons = [i for i, s in enumerate(seats) if (r := ctx.real_role(s)) and r.team == "demon"]
-        minions = [i for i, s in enumerate(seats) if (r := ctx.real_role(s)) and r.team == "minion"]
+        demons = [
+            i
+            for i, s in enumerate(seats)
+            if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "demon"
+        ]
+        minions = [
+            i
+            for i, s in enumerate(seats)
+            if not s.is_traveller and (r := ctx.real_role(s)) and r.team == "minion"
+        ]
         if not demons or not minions or n < 2:
             return InfoSuggestion(text="无法计算恶魔与爪牙间距。", reliable=not ctx.is_impaired(seat))
         best = min(min((m - d) % n, (d - m) % n) for d in demons for m in minions)
         false_num = best + 1 if best < n // 2 else max(1, best - 1)
         return InfoSuggestion(
-            text=f"恶魔与距离他最近的爪牙之间，间隔步数为 {best}。",
+            text=f"恶魔与距离他最近的爪牙之间相隔 {best} 步（邻座为 1）。",
             data={"distance": best},
             reliable=not ctx.is_impaired(seat),
-            false_text=f"恶魔与距离他最近的爪牙之间，间隔步数为 {false_num}。",
+            false_text=f"恶魔与距离他最近的爪牙之间相隔 {false_num} 步（邻座为 1）。",
         )
 
 
@@ -237,11 +246,23 @@ class FangGuHandler(RoleHandler):
         if not choices or ctx.is_impaired(seat):
             return DecisionEffect()
         target = ctx.seat_by_num(choices[0])
-        if target and (r := ctx.real_role(target)) and r.team == "outsider":
+        already_jumped = any(
+            any(rem.role_id == "fang_gu" and rem.label == "已转化" for rem in s.reminders)
+            for s in ctx.room.seats
+        )
+        if not already_jumped and target and (r := ctx.real_role(target)) and r.team == "outsider":
             return DecisionEffect(
                 pending_deaths=[seat.seat_num],
                 role_changes=[(target.seat_num, "fang_gu")],
-                notes=[f"方古选中了外来者 {target.seat_num}号({target.name})：若本局首次转化，请将其阵营设为邪恶并私密通知"],
+                alignment_changes=[(target.seat_num, "evil")],
+                add_reminders=[
+                    (seat.seat_num, "fang_gu", "死亡", True),
+                    (target.seat_num, "fang_gu", "已转化", False),
+                ],
+                private_messages=[
+                    (target.seat_num, "你被方古转化，现在是邪恶阵营的新方古！")
+                ],
+                notes=[f"方古首次转化：外来者 {target.seat_num}号({target.name}) 已成为邪恶方古，原方古 {seat.seat_num}号 死亡"],
             )
         return DecisionEffect(
             pending_deaths=[choices[0]],

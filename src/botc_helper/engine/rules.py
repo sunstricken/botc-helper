@@ -35,16 +35,23 @@ class NightContext:
         return self.script.get_role(seat.role_id)
 
     def effective_role(self, seat: Seat) -> RoleDef | None:
-        """For Drunk, returns their apparent townsfolk role; otherwise real role."""
-        if seat.role_id == "drunk" and seat.apparent_role_id:
+        """For Drunk and Marionette, returns their apparent role; otherwise real role."""
+        if seat.role_id in ("drunk", "marionette") and seat.apparent_role_id:
             return self.script.get_role(seat.apparent_role_id)
         return self.real_role(seat)
 
     def is_impaired(self, seat: Seat) -> bool:
-        """True if seat is Drunk, Poisoned, or otherwise Drunk-marked."""
-        if seat.role_id == "drunk":
+        """True if seat is Drunk, Marionette, Poisoned, or otherwise Drunk-marked."""
+        if seat.role_id in ("drunk", "marionette"):
             return True
         return any(r.label in ("中毒", "醉酒") for r in seat.reminders)
+
+    def vortox_active(self) -> bool:
+        """True if a living, healthy Vortox is in play."""
+        return any(
+            s.alive and s.role_id == "vortox" and not self.is_impaired(s)
+            for s in self.room.seats
+        )
 
     def has_reminder(self, seat: Seat, label: str) -> bool:
         return any(r.label == label for r in seat.reminders)
@@ -166,28 +173,67 @@ def check_win_suggestion(
     room: Room, script: ScriptDefinition, at_dusk: bool = False
 ) -> dict | None:
     """Evaluate board state and return an endgame suggestion if a win condition is met."""
+    ctx = NightContext(room=room, script=script)
     alive_seats = [s for s in room.seats if s.alive and not s.is_traveller]
     demons_alive = [
         s
-        for s in alive_seats
-        if (r := script.get_role(s.role_id or "")) and r.team == "demon"
+        for s in room.seats
+        if not s.is_traveller
+        and (r := script.get_role(s.role_id or ""))
+        and r.team == "demon"
+        and (
+            s.alive
+            or (
+                s.role_id == "zombuul"
+                and any(rem.role_id == "zombuul" and rem.label == "假死" for rem in s.reminders)
+            )
+        )
     ]
 
-    # Executed Saint check
+    # Executed Saint / Evil Twin pair check
     if room.executed_today_seat is not None:
         exec_seat = next(
             (s for s in room.seats if s.seat_num == room.executed_today_seat), None
         )
         if exec_seat and exec_seat.role_id == "saint":
-            ctx = NightContext(room=room, script=script)
             if not ctx.is_impaired(exec_seat):
                 return {"winner": "evil", "reason": "圣徒被处决，邪恶阵营获胜"}
+        if exec_seat and any(
+            rem.role_id == "evil_twin" and rem.label == "双子" for rem in exec_seat.reminders
+        ):
+            has_live_et = any(
+                s.alive and s.role_id == "evil_twin" and not ctx.is_impaired(s)
+                for s in room.seats
+            )
+            if has_live_et:
+                return {"winner": "evil", "reason": "善良对立双子被处决，邪恶阵营获胜"}
 
     if not demons_alive:
-        return {"winner": "good", "reason": "场上已无存活恶魔，善良阵营获胜"}
+        # Evil Twin blocks good victory if both Evil Twin and their good twin are alive
+        has_live_et = any(
+            s.alive and s.role_id == "evil_twin" and not ctx.is_impaired(s)
+            for s in room.seats
+        )
+        has_live_good_twin = any(
+            s.alive
+            and s.role_id != "evil_twin"
+            and any(rem.role_id == "evil_twin" and rem.label == "双子" for rem in s.reminders)
+            for s in room.seats
+        )
+        if not (has_live_et and has_live_good_twin):
+            return {"winner": "good", "reason": "场上已无存活恶魔，善良阵营获胜"}
 
     if len(alive_seats) <= 2 and demons_alive:
         return {"winner": "evil", "reason": "仅剩 2 名或更少存活玩家且恶魔存活，邪恶阵营获胜"}
+
+    # Vortox no-execution check at dusk
+    if (
+        at_dusk
+        and room.day_num >= 1
+        and room.executed_today_seat is None
+        and ctx.vortox_active()
+    ):
+        return {"winner": "evil", "reason": "涡流在场且今日无人被处决，邪恶阵营获胜"}
 
     # Mayor 3-alive no-execution check only at dusk
     if (
@@ -196,7 +242,6 @@ def check_win_suggestion(
         and room.executed_today_seat is None
         and room.day_num >= 1
     ):
-        ctx = NightContext(room=room, script=script)
         for s in alive_seats:
             if s.role_id == "mayor" and not ctx.is_impaired(s):
                 return {"winner": "good", "reason": "仅剩 3 名玩家存活且今日无人被处决（镇长胜利）"}

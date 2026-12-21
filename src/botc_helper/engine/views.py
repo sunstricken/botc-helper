@@ -288,24 +288,30 @@ def player_view(
     self_role_data: dict[str, Any] | None = None
     self_alignment: str | None = None
     if (room.phase != "lobby" or seat.is_traveller) and seat.role_id:
-        display_role_id = (
-            seat.apparent_role_id
-            if seat.role_id == "drunk" and seat.apparent_role_id
-            else seat.role_id
-        )
+        is_misled = seat.role_id in ("drunk", "lunatic", "marionette") and bool(seat.apparent_role_id)
+        display_role_id = seat.apparent_role_id if is_misled else seat.role_id
         role_def = _lookup_role(display_role_id, script, catalog_roles)
         if role_def:
-            # Never expose 'drunk' to a drunk player
+            # Never expose drunk / lunatic / marionette identity to the misled player
+            shown_team = role_def.team
+            if seat.role_id == "drunk":
+                shown_team = "townsfolk"
+            elif seat.role_id == "lunatic":
+                shown_team = "demon"
+            elif seat.role_id == "marionette":
+                shown_team = role_def.team
             self_role_data = {
                 "id": role_def.id,
                 "name": role_def.name,
-                "team": "townsfolk" if seat.role_id == "drunk" else role_def.team,
+                "team": shown_team,
                 "ability": role_def.ability,
             }
-            if seat.role_id == "drunk":
-                self_alignment = "good"
-            elif seat.alignment is not None:
+            if seat.alignment is not None:
                 self_alignment = seat.alignment
+            elif seat.role_id in ("drunk", "marionette"):
+                self_alignment = "good"
+            elif seat.role_id == "lunatic":
+                self_alignment = "evil"
             else:
                 self_alignment = "evil" if role_def.team in ("minion", "demon") else "good"
 

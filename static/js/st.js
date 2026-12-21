@@ -26,15 +26,69 @@ if (window.location.hash && window.location.hash.includes("token=")) {
   history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
-const PRESET_REMINDERS = [
-  { label: "中毒", role_id: "poisoner", single_round: true },
-  { label: "被保护", role_id: "monk", single_round: true },
+const BASE_REMINDERS = [
+  { label: "中毒", role_id: "poisoner", single_round: false },
   { label: "醉酒", role_id: "custom", single_round: false },
-  { label: "主人", role_id: "butler", single_round: false },
   { label: "死亡", role_id: "imp", single_round: true },
-  { label: "今日处决", role_id: "undertaker", single_round: true },
   { label: "已用技能", role_id: "custom", single_round: false },
 ];
+
+const MISLED_ROLE_META = {
+  drunk: { label: "酒鬼以为的镇民角色", teams: ["townsfolk"] },
+  lunatic: { label: "疯子以为的恶魔角色", teams: ["demon"] },
+  marionette: { label: "提线木偶以为的善良角色", teams: ["townsfolk", "outsider"] },
+};
+
+function scriptHasRole(view, roleId) {
+  return Boolean(view?.script?.roles?.some((r) => r.id === roleId));
+}
+
+function buildPresetReminders(view) {
+  const out = [];
+  const seen = new Set();
+  const push = (label, role_id, single_round = false) => {
+    const clean = String(label || "").trim();
+    if (!clean) return;
+    const key = `${role_id}:${clean}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ label: clean, role_id, single_round });
+  };
+  const roleMap = new Map(((view.script && view.script.roles) || []).map((r) => [r.id, r]));
+  // 1) In-play roles' reminders first
+  for (const s of view.seats || []) {
+    const r = roleMap.get(s.role_id);
+    if (!r) continue;
+    for (const lbl of r.reminders || []) {
+      const sr = lbl === "死亡" || lbl === "今日处决" || lbl === "被保护" || lbl === "攻击";
+      push(lbl, r.id, sr);
+    }
+  }
+  // 2) Enabled Fabled / Loric reminders
+  for (const sp of [...(view.fabled || []), ...(view.loric || [])]) {
+    const full = [
+      ...((view.catalog_specials && view.catalog_specials.fabled) || []),
+      ...((view.catalog_specials && view.catalog_specials.loric) || []),
+    ].find((x) => x.id === sp.id);
+    for (const lbl of (full && full.reminders) || []) {
+      push(lbl, sp.id, false);
+    }
+  }
+  // 3) Remaining script roles' reminders
+  for (const r of (view.script && view.script.roles) || []) {
+    for (const lbl of r.reminders || []) {
+      const sr = lbl === "死亡" || lbl === "今日处决" || lbl === "被保护";
+      push(lbl, r.id, sr);
+    }
+  }
+  // 4) Generic fallback reminders
+  for (const b of BASE_REMINDERS) {
+    if (!out.some((x) => x.label === b.label)) {
+      push(b.label, b.role_id, b.single_round);
+    }
+  }
+  return out.slice(0, 18);
+}
 
 const PRIVATE_CARD_TEMPLATES = [
   { label: "你是…", text: "你是：" },
@@ -59,6 +113,7 @@ let nightManualChoices = [];
 let nightBounceTarget = "";
 let nightIncludeGrimoire = null;
 let nomForce = false;
+let stScriptTab = "roles"; // "roles" | "first" | "other"
 let rotationDeg = localStorage.getItem("botc.st.rotate") === "180" ? 180 : 0;
 let stTimerHandle = null;
 
@@ -69,6 +124,7 @@ document.getElementById("btn-rotate-board").classList.toggle("active", rotationD
 document.getElementById("btn-privacy-mask").innerHTML = uiIcon("eyeOff", 18);
 document.getElementById("st-privacy-ico").innerHTML = uiIcon("eyeOff", 48);
 document.getElementById("btn-toggle-view").innerHTML = uiIcon("list", 18);
+document.getElementById("btn-open-script").innerHTML = uiIcon("book", 18);
 document.getElementById("btn-open-qr").innerHTML = uiIcon("qr", 18);
 document.getElementById("btn-open-settings").innerHTML = uiIcon("settings", 18);
 document.getElementById("btn-open-logs").innerHTML = uiIcon("scroll", 18);
@@ -77,6 +133,7 @@ document.getElementById("nav-ico-dock").innerHTML = uiIcon("grimoire", 20);
 document.getElementById("seat-sheet-close").innerHTML = uiIcon("close", 18);
 document.getElementById("settings-sheet-close").innerHTML = uiIcon("close", 18);
 document.getElementById("logs-sheet-close").innerHTML = uiIcon("close", 18);
+document.getElementById("script-sheet-close").innerHTML = uiIcon("close", 18);
 document.getElementById("qr-modal-close").innerHTML = uiIcon("close", 18);
 
 function getToken() {
@@ -171,6 +228,7 @@ function syncMobilePane() {
 const seatSheet = document.getElementById("seat-sheet");
 const settingsSheet = document.getElementById("settings-sheet");
 const logsSheet = document.getElementById("logs-sheet");
+const scriptSheet = document.getElementById("script-sheet");
 const qrModal = document.getElementById("qr-modal");
 
 const closeSeatSheet = () => {
@@ -179,17 +237,25 @@ const closeSeatSheet = () => {
 };
 const closeSettingsSheet = () => settingsSheet.classList.add("hidden");
 const closeLogsSheet = () => logsSheet.classList.add("hidden");
+const closeScriptSheet = () => scriptSheet.classList.add("hidden");
 const closeQrModal = () => qrModal.classList.add("hidden");
 
 bindSheetClose(seatSheet, closeSeatSheet);
 bindSheetClose(settingsSheet, closeSettingsSheet);
 bindSheetClose(logsSheet, closeLogsSheet);
+bindSheetClose(scriptSheet, closeScriptSheet);
 bindSheetClose(qrModal, closeQrModal);
 
 document.getElementById("seat-sheet-close").addEventListener("click", closeSeatSheet);
 document.getElementById("settings-sheet-close").addEventListener("click", closeSettingsSheet);
 document.getElementById("logs-sheet-close").addEventListener("click", closeLogsSheet);
+document.getElementById("script-sheet-close").addEventListener("click", closeScriptSheet);
 document.getElementById("qr-modal-close").addEventListener("click", closeQrModal);
+
+document.getElementById("btn-open-script").addEventListener("click", () => {
+  scriptSheet.classList.remove("hidden");
+  if (latestView) renderScriptSheet(latestView);
+});
 
 document.getElementById("btn-open-qr").addEventListener("click", () => {
   qrModal.classList.remove("hidden");
@@ -485,7 +551,7 @@ function renderBoard(view) {
             <div class="token-disc ${teamCls} ${deadCls} ${wakingCls} ${blockCls}">
               ${s.role_id ? roleIcon(s.role_id, s.team, 22) : `<span class="token-seat-num" style="font-size:16px;">?</span>`}
               <span class="token-role-name">${escapeHtml(s.role_name || "未分配")}</span>
-              ${s.role_id === "drunk" && s.apparent_role_name ? `<span class="token-sub-tag">伪:${escapeHtml(s.apparent_role_name)}</span>` : s.is_traveller ? `<span class="token-sub-tag" style="color:#e9d5ff;">旅行者</span>` : alignBadge}
+              ${["drunk", "lunatic", "marionette"].includes(s.role_id) && s.apparent_role_name ? `<span class="token-sub-tag">伪:${escapeHtml(s.apparent_role_name)}</span>` : s.is_traveller ? `<span class="token-sub-tag" style="color:#e9d5ff;">旅行者</span>` : alignBadge}
               ${ghost}
               <span class="token-online-dot ${dotCls}"></span>
             </div>
@@ -521,7 +587,7 @@ function renderBoard(view) {
                   <span class="badge ${teamBadgeClass(s.team)}" style="font-size:11px; padding:1px 6px;">${escapeHtml(s.role_name || "未分配")}</span>
                   ${s.is_traveller ? `<span class="badge traveller" style="font-size:10px;">旅行者</span>` : ""}
                   ${s.alignment ? `<span class="badge ${s.alignment === "evil" ? "evil" : "ok"}" style="font-size:10px;">${s.alignment === "evil" ? "恶" : "善"}</span>` : ""}
-                  ${s.role_id === "drunk" && s.apparent_role_name ? `<span class="badge warn" style="font-size:10px;">以为:${escapeHtml(s.apparent_role_name)}</span>` : ""}
+                  ${["drunk", "lunatic", "marionette"].includes(s.role_id) && s.apparent_role_name ? `<span class="badge warn" style="font-size:10px;">以为:${escapeHtml(s.apparent_role_name)}</span>` : ""}
                   ${!s.alive ? `<span class="badge dead" style="font-size:10px;">死亡·${s.ghost_vote_used ? "无票" : "有票"}</span>` : ""}
                   ${rems}
                 </div>
@@ -875,6 +941,9 @@ function renderDock(view) {
       if (!submitted && nightManualChoices.length > 0) {
         payload.choices = [...nightManualChoices];
       }
+      if (step.role_id === "po" && !submitted && nightManualChoices.length === 0) {
+        payload.allow_empty = true;
+      }
       if (isMayorTarget && nightBounceTarget) {
         payload.bounce_target = Number(nightBounceTarget);
       }
@@ -1040,6 +1109,10 @@ function renderDock(view) {
         nom && nom.virgin_triggered_seat && !view.executed_today_seat
           ? `<button type="button" id="d-virgin-exec" class="primary lg" style="width:100%;">按贞洁者规则立即处决 ${nom.virgin_triggered_seat}号</button>`
           : "";
+      const witchKillBtn =
+        nom && nom.witch_cursed_seat
+          ? `<button type="button" id="d-witch-kill" class="primary lg" style="width:100%;">按女巫诅咒击杀 ${nom.witch_cursed_seat}号</button>`
+          : "";
 
       const histList = view.day_nominations_history || [];
       const historyHtml = histList.length
@@ -1101,6 +1174,7 @@ function renderDock(view) {
           </label>
           <button type="button" id="d-nominate" class="warn" style="width:100%;">${uiIcon("hand", 16)}发起提名</button>
         </div>
+        ${witchKillBtn}
         ${virginExecBtn}
         ${voteBox}
         ${historyHtml}
@@ -1120,15 +1194,19 @@ function renderDock(view) {
             <button type="button" id="d-execute" class="primary">${uiIcon("sword", 15)}执行处决</button>
           </div>
         </div>
-        <div class="card-sub stack">
-          <strong>猎手公开开枪</strong>
-          <div class="row-nowrap">
-            <select id="d-slayer-shooter" style="flex:1;">${seatOpts}</select>
-            <span class="muted">射向</span>
-            <select id="d-slayer-target" style="flex:1;">${seatOpts}</select>
-          </div>
-          <button type="button" id="d-slayer-btn" class="secondary" style="width:100%;">${uiIcon("target", 16)}记录猎手开枪</button>
-        </div>
+        ${
+          scriptHasRole(view, "slayer")
+            ? `<div class="card-sub stack">
+                <strong>猎手公开开枪</strong>
+                <div class="row-nowrap">
+                  <select id="d-slayer-shooter" style="flex:1;">${seatOpts}</select>
+                  <span class="muted">射向</span>
+                  <select id="d-slayer-target" style="flex:1;">${seatOpts}</select>
+                </div>
+                <button type="button" id="d-slayer-btn" class="secondary" style="width:100%;">${uiIcon("target", 16)}记录猎手开枪</button>
+              </div>`
+            : ""
+        }
         <div class="card-sub stack">
           <strong>非处决状态调整</strong>
           <div class="row-nowrap">
@@ -1210,6 +1288,12 @@ function renderDock(view) {
           force: Boolean(nomForceEl && nomForceEl.checked),
         });
       });
+      const witchKill = document.getElementById("d-witch-kill");
+      if (witchKill && nom && nom.witch_cursed_seat) {
+        witchKill.addEventListener("click", () => {
+          act("kill_seat", { seat_num: Number(nom.witch_cursed_seat) });
+        });
+      }
       const virginExec = document.getElementById("d-virgin-exec");
       if (virginExec && nom && nom.virgin_triggered_seat) {
         virginExec.addEventListener("click", () => {
@@ -1247,12 +1331,15 @@ function renderDock(view) {
       document.getElementById("d-execute").addEventListener("click", () => {
         act("execute", { seat_num: Number(document.getElementById("d-exec-seat").value) });
       });
-      document.getElementById("d-slayer-btn").addEventListener("click", () => {
-        act("slayer_shot", {
-          shooter: Number(document.getElementById("d-slayer-shooter").value),
-          target: Number(document.getElementById("d-slayer-target").value),
+      const slayerBtn = document.getElementById("d-slayer-btn");
+      if (slayerBtn) {
+        slayerBtn.addEventListener("click", () => {
+          act("slayer_shot", {
+            shooter: Number(document.getElementById("d-slayer-shooter").value),
+            target: Number(document.getElementById("d-slayer-target").value),
+          });
         });
-      });
+      }
       document.getElementById("d-kill-btn").addEventListener("click", () => {
         act("kill_seat", { seat_num: Number(document.getElementById("d-kill-seat").value) });
       });
@@ -1310,6 +1397,11 @@ function renderSeatSheet(view) {
   document.getElementById("seat-sheet-title").innerHTML =
     `<span class="badge gold">#${seat.seat_num}</span> ${escapeHtml(seat.name)}`;
 
+  const roleObj = roles.find((r) => r.id === seat.role_id);
+  const currentAbilityHtml = roleObj?.ability
+    ? `<div class="muted" style="font-size:12px; line-height:1.45; margin-top:4px; padding:6px 8px; background:rgba(255,255,255,0.03); border-radius:8px;">${escapeHtml(roleObj.ability)}</div>`
+    : "";
+
   const roleGridHtml = ["townsfolk", "outsider", "minion", "demon"]
     .map((team) => {
       const list = roles.filter((r) => r.team === team);
@@ -1321,7 +1413,7 @@ function renderSeatSheet(view) {
             ${list
               .map(
                 (r) => `
-              <button type="button" class="role-pick-btn team-${team} ${seat.role_id === r.id ? "active" : ""}" data-pick-role="${r.id}">
+              <button type="button" class="role-pick-btn team-${team} ${seat.role_id === r.id ? "active" : ""}" data-pick-role="${r.id}" title="${escapeHtml(r.ability || "")}">
                 ${roleIcon(r.id, team, 18)}
                 <span>${escapeHtml(r.name)}</span>
               </button>`
@@ -1334,9 +1426,12 @@ function renderSeatSheet(view) {
     .join("");
 
   const roleSection = canEditSetup
-    ? roleGridHtml
+    ? `${currentAbilityHtml}${roleGridHtml}`
     : canEditRole
-    ? `<div class="card-sub row" style="margin-bottom:8px;">${roleIcon(seat.role_id, seat.team, 24)}<strong>${escapeHtml(seat.role_name || "未分配")}</strong><span class="badge ${teamBadgeClass(seat.team)}">${teamLabel(seat.team)}</span></div>
+    ? `<div class="card-sub stack" style="margin-bottom:8px; gap:4px;">
+         <div class="row">${roleIcon(seat.role_id, seat.team, 24)}<strong>${escapeHtml(seat.role_name || "未分配")}</strong><span class="badge ${teamBadgeClass(seat.team)}">${teamLabel(seat.team)}</span></div>
+         ${currentAbilityHtml}
+       </div>
        <details class="clean-details">
          <summary><span>局中修改角色</span><span>${uiIcon("chevron", 14)}</span></summary>
          <div style="padding-bottom:10px;">
@@ -1344,19 +1439,20 @@ function renderSeatSheet(view) {
            ${roleGridHtml}
          </div>
        </details>`
-    : `<div class="card-sub row">${roleIcon(seat.role_id, seat.team, 24)}<strong>${escapeHtml(seat.role_name || "未分配")}</strong><span class="badge ${teamBadgeClass(seat.team)}">${teamLabel(seat.team)}</span></div>`;
+    : `<div class="card-sub stack" style="gap:4px;"><div class="row">${roleIcon(seat.role_id, seat.team, 24)}<strong>${escapeHtml(seat.role_name || "未分配")}</strong><span class="badge ${teamBadgeClass(seat.team)}">${teamLabel(seat.team)}</span></div>${currentAbilityHtml}</div>`;
 
+  const misledMeta = MISLED_ROLE_META[seat.role_id];
   const drunkSection =
-    seat.role_id === "drunk" && canEditRole
+    misledMeta && canEditRole
       ? `<div class="card-sub" style="margin-top:10px;">
-          <div style="font-size:12px; font-weight:700; color:var(--gold); margin-bottom:4px;">酒鬼以为的镇民角色</div>
+          <div style="font-size:12px; font-weight:700; color:var(--gold); margin-bottom:4px;">${escapeHtml(misledMeta.label)}</div>
           <div class="role-grid">
             ${roles
-              .filter((r) => r.team === "townsfolk")
+              .filter((r) => misledMeta.teams.includes(r.team) && r.id !== "drunk")
               .map(
                 (r) => `
-              <button type="button" class="role-pick-btn team-townsfolk ${seat.apparent_role_id === r.id ? "active" : ""}" data-pick-fake="${r.id}">
-                ${roleIcon(r.id, "townsfolk", 16)}
+              <button type="button" class="role-pick-btn team-${r.team} ${seat.apparent_role_id === r.id ? "active" : ""}" data-pick-fake="${r.id}" title="${escapeHtml(r.ability || "")}">
+                ${roleIcon(r.id, r.team, 16)}
                 <span>${escapeHtml(r.name)}</span>
               </button>`
               )
@@ -1392,9 +1488,13 @@ function renderSeatSheet(view) {
           ${seat.alive ? `${uiIcon("skull", 14)}标记死亡` : "恢复存活"}
         </button>
         ${!seat.alive ? `<button type="button" id="ss-toggle-ghost" class="secondary sm">${uiIcon("ghost", 14)}${seat.ghost_vote_used ? "恢复幽灵票" : "标记幽灵票已用"}</button>` : ""}
-        <button type="button" id="ss-toggle-rh" class="${isRH ? "gold" : "secondary"} sm">
-          ${isRH ? "取消占卜师干扰项" : "设为占卜师干扰项"}
-        </button>
+        ${
+          scriptHasRole(view, "fortune_teller") || view.red_herring_seat != null
+            ? `<button type="button" id="ss-toggle-rh" class="${isRH ? "gold" : "secondary"} sm">
+                ${isRH ? "取消占卜师干扰项" : "设为占卜师干扰项"}
+              </button>`
+            : ""
+        }
       </div>
 
       <div class="card-sub space-between" style="padding:8px 10px;">
@@ -1427,9 +1527,11 @@ function renderSeatSheet(view) {
             : `<span class="muted" style="font-size:12px;">暂无标记</span>`}
         </div>
         <div class="preset-pills">
-          ${PRESET_REMINDERS.map(
-            (p) => `<button type="button" class="secondary sm" data-add-preset="${escapeHtml(p.label)}" data-role="${p.role_id}" data-sr="${p.single_round ? "1" : "0"}">+ ${escapeHtml(p.label)}</button>`
-          ).join("")}
+          ${buildPresetReminders(view)
+            .map(
+              (p) => `<button type="button" class="secondary sm" data-add-preset="${escapeHtml(p.label)}" data-role="${escapeHtml(p.role_id)}" data-sr="${p.single_round ? "1" : "0"}">+ ${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
         </div>
         <div class="row-nowrap" style="margin-top:8px;">
           <input id="ss-rem-input" type="text" placeholder="自定义标记名..." style="flex:1; padding:7px 10px; font-size:13px;" />
@@ -1473,9 +1575,12 @@ function renderSeatSheet(view) {
       act("toggle_ghost_vote", { seat_num: seat.seat_num, used: !seat.ghost_vote_used })
     );
   }
-  document.getElementById("ss-toggle-rh").addEventListener("click", () => {
-    act("set_red_herring", { seat_num: isRH ? null : seat.seat_num });
-  });
+  const rhBtn = document.getElementById("ss-toggle-rh");
+  if (rhBtn) {
+    rhBtn.addEventListener("click", () => {
+      act("set_red_herring", { seat_num: isRH ? null : seat.seat_num });
+    });
+  }
   document.querySelectorAll("[data-set-align]").forEach((btn) => {
     btn.addEventListener("click", () => {
       act("set_alignment", { seat_num: seat.seat_num, alignment: btn.dataset.setAlign || null });
@@ -1557,7 +1662,7 @@ function renderSeatSheet(view) {
   }
   document.querySelectorAll("[data-pick-fake]").forEach((btn) => {
     btn.addEventListener("click", () =>
-      act("set_drunk_fake", {
+      act("set_apparent_role", {
         seat_num: seat.seat_num,
         apparent_role_id: btn.dataset.pickFake,
       })
@@ -1622,20 +1727,24 @@ function renderSettingsSheet(view) {
         </div>
       </div>
 
-      <div class="card-sub">
-        <div class="field" style="margin-bottom:0;">
-          <label for="set-rh-select">占卜师干扰项（宿敌）座位</label>
-          <select id="set-rh-select">
-            <option value="">无干扰项</option>
-            ${view.seats
-              .map(
-                (s) =>
-                  `<option value="${s.seat_num}" ${view.red_herring_seat === s.seat_num ? "selected" : ""}>${s.seat_num}号 ${escapeHtml(s.name)}</option>`
-              )
-              .join("")}
-          </select>
-        </div>
-      </div>
+      ${
+        scriptHasRole(view, "fortune_teller") || view.red_herring_seat != null
+          ? `<div class="card-sub">
+              <div class="field" style="margin-bottom:0;">
+                <label for="set-rh-select">占卜师干扰项（宿敌）座位</label>
+                <select id="set-rh-select">
+                  <option value="">无干扰项</option>
+                  ${view.seats
+                    .map(
+                      (s) =>
+                        `<option value="${s.seat_num}" ${view.red_herring_seat === s.seat_num ? "selected" : ""}>${s.seat_num}号 ${escapeHtml(s.name)}</option>`
+                    )
+                    .join("")}
+                </select>
+              </div>
+            </div>`
+          : ""
+      }
 
       <div class="card-sub stack">
         <div class="field" style="margin-bottom:0;">
@@ -1708,9 +1817,12 @@ function renderSettingsSheet(view) {
       act("set_bluffs", { bluffs });
     });
   });
-  document.getElementById("set-rh-select").addEventListener("change", (e) => {
-    act("set_red_herring", { seat_num: e.target.value ? Number(e.target.value) : null });
-  });
+  const setRhSel = document.getElementById("set-rh-select");
+  if (setRhSel) {
+    setRhSel.addEventListener("change", (e) => {
+      act("set_red_herring", { seat_num: e.target.value ? Number(e.target.value) : null });
+    });
+  }
   document.getElementById("set-vote-mode").addEventListener("change", (e) => {
     act("update_settings", { vote_mode: e.target.value });
   });
@@ -1719,6 +1831,98 @@ function renderSettingsSheet(view) {
   });
   document.getElementById("set-uniform-night").addEventListener("change", (e) => {
     act("update_settings", { uniform_night_cards: e.target.checked });
+  });
+}
+
+function renderScriptSheet(view) {
+  const script = view.script || {};
+  document.getElementById("script-sheet-title").textContent = `剧本速查 · ${script.name || ""}`;
+  const roles = script.roles || [];
+  const jinxes = script.jinxes || [];
+  const roleMap = new Map(roles.map((r) => [r.id, r]));
+  const body = document.getElementById("script-sheet-body");
+
+  let listHtml = "";
+  if (stScriptTab === "first" || stScriptTab === "other") {
+    const order = stScriptTab === "first" ? script.first_night_order || [] : script.other_night_order || [];
+    listHtml = order
+      .map((id, idx) => {
+        if (id === "__minion_info__") {
+          return `<div class="script-card"><div class="script-card-icon team-minion"><strong>${idx + 1}</strong></div><div><strong>爪牙相认（7+人局）</strong><div class="muted" style="font-size:12px;">首夜爪牙得知恶魔与其他爪牙（不含提线木偶）。</div></div></div>`;
+        }
+        if (id === "__demon_info__") {
+          return `<div class="script-card"><div class="script-card-icon team-demon"><strong>${idx + 1}</strong></div><div><strong>恶魔信息（7+人局）</strong><div class="muted" style="font-size:12px;">恶魔得知爪牙与 3 个不在场身份（含疯子/提线木偶提醒）。</div></div></div>`;
+        }
+        const r = roleMap.get(id);
+        if (!r) return "";
+        const rem = stScriptTab === "first" ? r.first_night_reminder : r.other_night_reminder;
+        return `<div class="script-card">
+          <div class="script-card-icon team-${r.team}">${roleIcon(r.id, r.team, 20)}</div>
+          <div style="flex:1; min-width:0;">
+            <div class="row" style="margin-bottom:2px;">
+              <span class="badge gold" style="font-size:10px; padding:1px 6px;">${idx + 1}</span>
+              <strong style="font-size:14px;">${escapeHtml(r.name)}</strong>
+              <span class="badge ${teamBadgeClass(r.team)}" style="font-size:10px; padding:1px 6px;">${teamLabel(r.team)}</span>
+            </div>
+            <div class="muted" style="font-size:12px;">${escapeHtml(rem || r.ability)}</div>
+          </div>
+        </div>`;
+      })
+      .join("");
+  } else {
+    listHtml = ["townsfolk", "outsider", "minion", "demon"]
+      .map((team) => {
+        const group = roles.filter((r) => r.team === team);
+        if (!group.length) return "";
+        return `
+          <div style="margin-bottom:10px;">
+            <div style="margin-bottom:6px;"><span class="badge ${teamBadgeClass(team)}">${teamLabel(team)}（${group.length}）</span></div>
+            ${group
+              .map(
+                (r) => `
+              <div class="script-card">
+                <div class="script-card-icon team-${r.team}">${roleIcon(r.id, r.team, 20)}</div>
+                <div style="flex:1; min-width:0;">
+                  <div class="row" style="margin-bottom:2px;">
+                    <strong style="font-size:14px;">${escapeHtml(r.name)}</strong>
+                    ${r.first_night ? '<span class="badge gold" style="font-size:10px; padding:1px 5px;">首夜</span>' : ""}
+                    ${r.other_night ? '<span class="badge" style="font-size:10px; padding:1px 5px;">他夜</span>' : ""}
+                  </div>
+                  <div class="muted" style="font-size:12px;">${escapeHtml(r.ability)}</div>
+                </div>
+              </div>`
+              )
+              .join("")}
+          </div>`;
+      })
+      .join("");
+  }
+
+  const jinxHtml = jinxes.length
+    ? `<div class="card-sub stack" style="margin-bottom:10px; gap:4px; border-color:rgba(245,158,11,0.45);">
+        <strong style="font-size:12px; color:var(--warn);">相克规则（灯神 · ${jinxes.length} 条）</strong>
+        ${jinxes
+          .map(
+            (j) => `<div class="muted" style="font-size:12px;"><strong>${escapeHtml(j.role1_name || j.role1)} + ${escapeHtml(j.role2_name || j.role2)}：</strong>${escapeHtml(j.reason)}</div>`
+          )
+          .join("")}
+      </div>`
+    : "";
+
+  body.innerHTML = `
+    <div class="segmented" style="margin-bottom:10px;">
+      <button type="button" class="seg-btn ${stScriptTab === "roles" ? "active" : ""}" data-st-stab="roles">角色能力</button>
+      <button type="button" class="seg-btn ${stScriptTab === "first" ? "active" : ""}" data-st-stab="first">首夜顺序</button>
+      <button type="button" class="seg-btn ${stScriptTab === "other" ? "active" : ""}" data-st-stab="other">他夜顺序</button>
+    </div>
+    ${jinxHtml}
+    ${listHtml}
+  `;
+  body.querySelectorAll("[data-st-stab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stScriptTab = btn.dataset.stStab;
+      renderScriptSheet(latestView);
+    });
   });
 }
 
@@ -1772,6 +1976,9 @@ function render(view) {
   }
   if (!logsSheet.classList.contains("hidden")) {
     renderLogsSheet(view);
+  }
+  if (!scriptSheet.classList.contains("hidden")) {
+    renderScriptSheet(view);
   }
 }
 

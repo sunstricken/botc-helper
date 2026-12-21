@@ -38,6 +38,8 @@ class DecisionEffect:
     pending_deaths: list[int] = field(default_factory=list)
     role_changes: list[tuple[int, str]] = field(default_factory=list)
     # tuple: (target_seat_num, new_role_id)
+    alignment_changes: list[tuple[int, str]] = field(default_factory=list)
+    # tuple: (target_seat_num, "good" | "evil")
     notes: list[str] = field(default_factory=list)
     private_messages: list[tuple[int, str]] = field(default_factory=list)
 

@@ -40,7 +40,7 @@
       "id": "clockmaker",
       "name": "钟表匠",
       "team": "townsfolk",
-      "ability": "在你的首个夜晚，你会得知恶魔与距离他最近的爪牙之间邻座的玩家数量（不包含恶魔和爪牙）。",
+      "ability": "在你的首个夜晚，你会得知恶魔与距离他最近的爪牙之间相隔多少步（邻座为 1）。",
       "first_night": true,
       "other_night": false,
       "first_night_pos": 41,

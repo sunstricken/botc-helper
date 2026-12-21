@@ -6,6 +6,12 @@ import uuid
 from botc_helper.models.room import Reminder, Room, Seat
 from botc_helper.models.script import RoleDef, ScriptDefinition
 
+MISLED_ROLE_TEAMS: dict[str, tuple[str, ...]] = {
+    "drunk": ("townsfolk",),
+    "lunatic": ("demon",),
+    "marionette": ("townsfolk", "outsider"),
+}
+
 # (townsfolk, outsider, minion, demon)
 BASE_DISTRIBUTION: dict[int, tuple[int, int, int, int]] = {
     5: (3, 0, 1, 1),
@@ -119,7 +125,7 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
             )
 
     in_play_ids = {r.id for r in assigned_roles}
-    for seat in std_seats:
+    for idx, seat in enumerate(std_seats):
         if seat.role_id == "drunk":
             fake = script.get_role(seat.apparent_role_id or "")
             if not fake or fake.team != "townsfolk":
@@ -128,18 +134,46 @@ def validate_setup(room: Room, script: ScriptDefinition) -> list[str]:
                 warnings.append(
                     f"{seat.seat_num}号(酒鬼) 伪装角色「{fake.name}」已在场，建议更换为不在场镇民。"
                 )
+        elif seat.role_id == "lunatic":
+            fake = script.get_role(seat.apparent_role_id or "")
+            if not fake or fake.team != "demon":
+                warnings.append(f"{seat.seat_num}号(疯子) 未设置有效的恶魔伪装角色。")
+        elif seat.role_id == "marionette":
+            fake = script.get_role(seat.apparent_role_id or "")
+            if not fake or fake.team not in ("townsfolk", "outsider"):
+                warnings.append(f"{seat.seat_num}号(提线木偶) 未设置有效的善良伪装角色。")
+            elif fake.id in in_play_ids:
+                warnings.append(
+                    f"{seat.seat_num}号(提线木偶) 伪装角色「{fake.name}」已在场，建议更换为不在场善良角色。"
+                )
+            # Check adjacency to Demon in circular seating order
+            all_seats = room.seats
+            n_all = len(all_seats)
+            pos = next((i for i, x in enumerate(all_seats) if x.seat_num == seat.seat_num), -1)
+            if pos >= 0 and n_all >= 2:
+                neighbors = [all_seats[(pos - 1) % n_all], all_seats[(pos + 1) % n_all]]
+                adj_demon = any(
+                    (nr := script.get_role(nb.role_id or "")) and nr.team == "demon"
+                    for nb in neighbors
+                )
+                if not adj_demon:
+                    warnings.append(
+                        f"{seat.seat_num}号(提线木偶) 按规则必须与恶魔邻座，请调整座位或角色。"
+                    )
 
-    drunk_fakes = {
-        s.apparent_role_id for s in std_seats if s.role_id == "drunk" and s.apparent_role_id
+    misled_fakes = {
+        s.apparent_role_id
+        for s in std_seats
+        if s.role_id in ("drunk", "marionette") and s.apparent_role_id
     }
     for bluff_id in room.bluffs:
         if bluff_id in in_play_ids:
             role = script.get_role(bluff_id)
             warnings.append(f"恶魔伪装身份「{role.name if role else bluff_id}」已在场。")
-        if bluff_id in drunk_fakes:
+        if bluff_id in misled_fakes:
             role = script.get_role(bluff_id)
             warnings.append(
-                f"恶魔伪装身份「{role.name if role else bluff_id}」与酒鬼以为的角色冲突。"
+                f"恶魔伪装身份「{role.name if role else bluff_id}」与酒鬼/提线木偶以为的角色冲突。"
             )
 
     return warnings
@@ -220,22 +254,39 @@ def auto_setup(
 
     in_play_ids = {r.id for r in chosen_roles}
 
-    # Drunk apparent role: pick an out-of-play townsfolk
-    drunk_fakes: set[str] = set()
+    # Apparent roles for misled characters (drunk / lunatic / marionette)
+    misled_fakes: set[str] = set()
     for seat in room.seats:
         if seat.role_id == "drunk":
-            available_towns = [r for r in townsfolk_pool if r.id not in in_play_ids and r.id not in drunk_fakes]
+            available_towns = [r for r in townsfolk_pool if r.id not in in_play_ids and r.id not in misled_fakes]
             if not available_towns:
                 available_towns = [r for r in townsfolk_pool if r.id != "drunk"]
             fake = rng.choice(available_towns)
             seat.apparent_role_id = fake.id
-            drunk_fakes.add(fake.id)
+            misled_fakes.add(fake.id)
+        elif seat.role_id == "lunatic":
+            fake = chosen_demons[0] if chosen_demons else (rng.choice(demons_pool) if demons_pool else None)
+            if fake:
+                seat.apparent_role_id = fake.id
+        elif seat.role_id == "marionette":
+            good_pool = townsfolk_pool + outsiders_pool
+            avail_good = [
+                r
+                for r in good_pool
+                if r.id not in in_play_ids and r.id not in misled_fakes and r.id != "drunk"
+            ]
+            if not avail_good:
+                avail_good = [r for r in good_pool if r.id != "drunk"]
+            if avail_good:
+                fake = rng.choice(avail_good)
+                seat.apparent_role_id = fake.id
+                misled_fakes.add(fake.id)
 
-    # Bluffs: 3 out-of-play good roles, excluding drunk fake role(s)
+    # Bluffs: 3 out-of-play good roles, excluding drunk/marionette fake role(s)
     bluff_candidates = [
         r
         for r in (townsfolk_pool + outsiders_pool)
-        if r.id not in in_play_ids and r.id not in drunk_fakes and r.id != "drunk"
+        if r.id not in in_play_ids and r.id not in misled_fakes and r.id != "drunk"
     ]
     bluff_count = min(3, len(bluff_candidates))
     room.bluffs = [r.id for r in rng.sample(bluff_candidates, bluff_count)]
