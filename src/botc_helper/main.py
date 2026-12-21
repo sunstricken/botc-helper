@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -82,13 +83,103 @@ def _render_html(
     )
 
 
-async def _ttl_sweeper(manager: RoomManager, hub: ConnectionHub) -> None:
+async def _ttl_sweeper(
+    manager: RoomManager, hub: ConnectionHub, interval_seconds: int
+) -> None:
+    interval = max(10, interval_seconds)
     try:
         while True:
-            await asyncio.sleep(300)
-            manager.sweep(active_codes=hub.active_room_codes())
+            await asyncio.sleep(interval)
+            res = await asyncio.to_thread(
+                manager.sweep_detailed, None, hub.active_room_codes()
+            )
+            for code in res.force_closed:
+                await hub.close_room(
+                    code,
+                    reason="房间因长时间无操作已自动销毁",
+                    close_code=4010,
+                )
     except asyncio.CancelledError:
         pass
+
+
+def _build_wiki_payload(cfg: Settings, manager: RoomManager) -> dict[str, Any]:
+    guides_path = cfg.wiki_dir / "guides_zh.json"
+    role_guides_path = cfg.wiki_dir / "role_guides_zh.json"
+    guides = (
+        json.loads(guides_path.read_text(encoding="utf-8"))
+        if guides_path.exists()
+        else {}
+    )
+    role_guides: dict[str, Any] = (
+        json.loads(role_guides_path.read_text(encoding="utf-8"))
+        if role_guides_path.exists()
+        else {}
+    )
+
+    edition_names = {
+        "trouble_brewing": "暗流涌动",
+        "bad_moon_rising": "黯月初升",
+        "sects_and_violets": "梦殒春宵",
+        "experimental": "扩展角色",
+        "traveller": "旅行者",
+        "fabled": "传奇角色",
+        "loric": "奇遇角色",
+    }
+    builtin_role_edition: dict[str, str] = {}
+    role_objects: dict[str, RoleDef] = {}
+    for ed_id in ("trouble_brewing", "bad_moon_rising", "sects_and_violets"):
+        script_obj = manager.scripts.get(ed_id)
+        if not script_obj:
+            continue
+        for r in script_obj.roles:
+            role_objects[r.id] = r
+            builtin_role_edition.setdefault(r.id, ed_id)
+    for r in manager.catalog_roles.values():
+        role_objects.setdefault(r.id, r)
+
+    role_names = {rid: r.name for rid, r in role_objects.items()}
+    enriched_jinxes = [
+        {
+            "role1": j.role1,
+            "role2": j.role2,
+            "role1_name": j.role1_name or role_names.get(j.role1, j.role1),
+            "role2_name": j.role2_name or role_names.get(j.role2, j.role2),
+            "reason": j.reason,
+        }
+        for j in manager.catalog_jinxes
+    ]
+
+    roles_out: list[dict[str, Any]] = []
+    for r in role_objects.values():
+        if r.id in builtin_role_edition:
+            ed = builtin_role_edition[r.id]
+        elif r.team == "traveller":
+            ed = "traveller"
+        elif r.team == "fabled":
+            ed = "fabled"
+        elif r.team == "loric":
+            ed = "loric"
+        else:
+            ed = "experimental"
+        related_jinxes = [
+            j for j in enriched_jinxes if j["role1"] == r.id or j["role2"] == r.id
+        ]
+        roles_out.append(
+            {
+                **r.model_dump(),
+                "edition": ed,
+                "edition_name": edition_names.get(ed, ed),
+                "guide": role_guides.get(r.id),
+                "jinxes": related_jinxes,
+            }
+        )
+
+    return {
+        "guides": guides,
+        "roles": roles_out,
+        "jinxes": enriched_jinxes,
+    }
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -97,10 +188,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     manager = RoomManager(cfg)
     hub = ConnectionHub()
     limiter = RateLimiter(enabled=cfg.rate_limit_enabled)
+    started_at = time.monotonic()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        sweeper = asyncio.create_task(_ttl_sweeper(manager, hub))
+        sweeper = asyncio.create_task(
+            _ttl_sweeper(manager, hub, cfg.sweep_interval_seconds)
+        )
         try:
             yield
         finally:
@@ -121,23 +215,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     cfg.static_dir.mkdir(parents=True, exist_ok=True)
     asset_version = _compute_asset_version(cfg.static_dir)
 
+    html_cache: dict[str, str] = {}
+    for html_name in ("portal.html", "wiki.html", "st.html", "play.html", "board.html"):
+        html_path = cfg.static_dir / html_name
+        if html_path.exists():
+            tpl = html_path.read_text(encoding="utf-8")
+            tpl = tpl.replace("__BASE__", cfg.app_root_path)
+            tpl = tpl.replace("__ASSET_VER__", asset_version)
+            html_cache[html_name] = tpl
+
+    js_cache: dict[str, str] = {}
+    js_dir = cfg.static_dir / "js"
+    if js_dir.exists():
+        for js_path in js_dir.glob("*.js"):
+            if js_path.is_file():
+                content = js_path.read_text(encoding="utf-8")
+                js_cache[js_path.name] = re.sub(
+                    r'(from\s+["\']\./[a-zA-Z0-9_.-]+\.js)(["\'])',
+                    rf"\1?v={asset_version}\2",
+                    content,
+                )
+
+    wiki_cache: dict[str, Any] = _build_wiki_payload(cfg, manager)
+
+    def _render_cached_html(filename: str, room_code: str = "") -> HTMLResponse:
+        tpl = html_cache.get(filename)
+        if tpl is None:
+            return _render_html(cfg, filename, room_code=room_code, asset_version=asset_version)
+        return HTMLResponse(
+            content=tpl.replace("__ROOM_CODE__", room_code),
+            headers={"Cache-Control": "no-cache, must-revalidate"},
+        )
+
     @app.get("/static/js/{filename}")
-    async def serve_versioned_js(filename: str) -> Response:
+    async def serve_versioned_js(filename: str, request: Request) -> Response:
         if not re.fullmatch(r"[a-zA-Z0-9_.-]+\.js", filename):
             raise HTTPException(status_code=404, detail="JS 文件不存在")
-        js_path = cfg.static_dir / "js" / filename
-        if not js_path.exists() or not js_path.is_file():
-            raise HTTPException(status_code=404, detail="JS 文件不存在")
-        content = js_path.read_text(encoding="utf-8")
-        rewritten = re.sub(
-            r'(from\s+["\']\./[a-zA-Z0-9_.-]+\.js)(["\'])',
-            rf"\1?v={asset_version}\2",
-            content,
+        cached = js_cache.get(filename)
+        if cached is None:
+            js_path = cfg.static_dir / "js" / filename
+            if not js_path.exists() or not js_path.is_file():
+                raise HTTPException(status_code=404, detail="JS 文件不存在")
+            content = js_path.read_text(encoding="utf-8")
+            cached = re.sub(
+                r'(from\s+["\']\./[a-zA-Z0-9_.-]+\.js)(["\'])',
+                rf"\1?v={asset_version}\2",
+                content,
+            )
+            js_cache[filename] = cached
+        is_versioned = request.query_params.get("v") == asset_version
+        cache_hdr = (
+            "public, max-age=86400, immutable"
+            if is_versioned
+            else "no-cache, must-revalidate"
         )
         return Response(
-            content=rewritten,
+            content=cached,
             media_type="application/javascript; charset=utf-8",
-            headers={"Cache-Control": "no-cache, must-revalidate"},
+            headers={"Cache-Control": cache_hdr},
         )
 
     app.mount("/static", StaticFiles(directory=str(cfg.static_dir)), name="static")
@@ -146,145 +281,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _static_no_cache_middleware(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+            if request.query_params.get("v") == asset_version:
+                response.headers["Cache-Control"] = "public, max-age=86400, immutable"
+            else:
+                response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
     def _require_room(code: str) -> RoomRuntime:
         rt = manager.get_room(code)
         if rt is None:
-            raise HTTPException(status_code=404, detail="房间不存在或已归档")
+            raise HTTPException(status_code=404, detail="房间不存在或已解散")
         return rt
 
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
-        return {"status": "ok", "rooms": manager.active_room_count()}
+        return {
+            "status": "ok",
+            "rooms": manager.active_room_count(),
+            "in_memory_rooms": manager.in_memory_room_count(),
+            "max_rooms": cfg.max_rooms,
+            "ws_connections": hub.total_connections(),
+            "uptime_seconds": round(time.monotonic() - started_at, 1),
+        }
 
     @app.get("/", response_class=HTMLResponse)
     async def page_portal() -> HTMLResponse:
-        return _render_html(cfg, "portal.html", asset_version=asset_version)
+        return _render_cached_html("portal.html")
 
     @app.get("/wiki", response_class=HTMLResponse)
     async def page_wiki() -> HTMLResponse:
-        return _render_html(cfg, "wiki.html", asset_version=asset_version)
+        return _render_cached_html("wiki.html")
 
     @app.get("/wiki/role/{role_id}", response_class=HTMLResponse)
     async def page_wiki_role(role_id: str) -> HTMLResponse:
-        return _render_html(cfg, "wiki.html", asset_version=asset_version)
+        return _render_cached_html("wiki.html")
 
     @app.get("/r/{code}/st", response_class=HTMLResponse)
     async def page_st(code: str) -> HTMLResponse:
-        return _render_html(cfg, "st.html", room_code=code.strip().upper(), asset_version=asset_version)
+        return _render_cached_html("st.html", room_code=code.strip().upper())
 
     @app.get("/r/{code}/play", response_class=HTMLResponse)
     async def page_play(code: str) -> HTMLResponse:
-        return _render_html(cfg, "play.html", room_code=code.strip().upper(), asset_version=asset_version)
+        return _render_cached_html("play.html", room_code=code.strip().upper())
 
     @app.get("/r/{code}/board", response_class=HTMLResponse)
     async def page_board(code: str) -> HTMLResponse:
-        return _render_html(cfg, "board.html", room_code=code.strip().upper(), asset_version=asset_version)
+        return _render_cached_html("board.html", room_code=code.strip().upper())
 
     @app.get("/api/v1/wiki")
-    async def get_wiki() -> dict[str, Any]:
-        guides_path = cfg.wiki_dir / "guides_zh.json"
-        role_guides_path = cfg.wiki_dir / "role_guides_zh.json"
-        guides = (
-            json.loads(guides_path.read_text(encoding="utf-8"))
-            if guides_path.exists()
-            else {}
-        )
-        role_guides: dict[str, Any] = (
-            json.loads(role_guides_path.read_text(encoding="utf-8"))
-            if role_guides_path.exists()
-            else {}
-        )
-
-        edition_names = {
-            "trouble_brewing": "暗流涌动",
-            "bad_moon_rising": "黯月初升",
-            "sects_and_violets": "梦殒春宵",
-            "experimental": "扩展角色",
-            "traveller": "旅行者",
-            "fabled": "传奇角色",
-            "loric": "奇遇角色",
-        }
-        builtin_role_edition: dict[str, str] = {}
-        role_objects: dict[str, RoleDef] = {}
-        for ed_id in ("trouble_brewing", "bad_moon_rising", "sects_and_violets"):
-            script_obj = manager.scripts.get(ed_id)
-            if not script_obj:
-                continue
-            for r in script_obj.roles:
-                role_objects[r.id] = r
-                builtin_role_edition.setdefault(r.id, ed_id)
-        for r in manager.catalog_roles.values():
-            role_objects.setdefault(r.id, r)
-
-        role_names = {rid: r.name for rid, r in role_objects.items()}
-        enriched_jinxes = [
-            {
-                "role1": j.role1,
-                "role2": j.role2,
-                "role1_name": j.role1_name or role_names.get(j.role1, j.role1),
-                "role2_name": j.role2_name or role_names.get(j.role2, j.role2),
-                "reason": j.reason,
-            }
-            for j in manager.catalog_jinxes
-        ]
-
-        roles_out: list[dict[str, Any]] = []
-        for r in role_objects.values():
-            if r.id in builtin_role_edition:
-                ed = builtin_role_edition[r.id]
-            elif r.team == "traveller":
-                ed = "traveller"
-            elif r.team == "fabled":
-                ed = "fabled"
-            elif r.team == "loric":
-                ed = "loric"
-            else:
-                ed = "experimental"
-            related_jinxes = [
-                j for j in enriched_jinxes if j["role1"] == r.id or j["role2"] == r.id
-            ]
-            roles_out.append(
-                {
-                    **r.model_dump(),
-                    "edition": ed,
-                    "edition_name": edition_names.get(ed, ed),
-                    "guide": role_guides.get(r.id),
-                    "jinxes": related_jinxes,
-                }
-            )
-
-        return {
-            "guides": guides,
-            "roles": roles_out,
-            "jinxes": enriched_jinxes,
-        }
+    async def get_wiki(response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "public, max-age=300"
+        return wiki_cache
 
     @app.get("/api/v1/catalog")
     async def get_catalog() -> dict[str, Any]:
-        return {
-            "travellers": [
-                r.model_dump()
-                for r in manager.catalog_roles.values()
-                if r.team == "traveller"
-            ],
-            "fabled": [
-                r.model_dump()
-                for r in manager.catalog_roles.values()
-                if r.team == "fabled"
-            ],
-            "loric": [
-                r.model_dump()
-                for r in manager.catalog_roles.values()
-                if r.team == "loric"
-            ],
-        }
+        return manager.catalog_specials_cache
 
     @app.get("/api/v1/scripts")
     async def list_scripts() -> dict[str, Any]:
-        manager.reload_scripts()
         return {
             "scripts": [
                 {
@@ -299,7 +353,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.delete("/api/v1/scripts/{script_id}")
-    async def delete_script(script_id: str) -> dict[str, Any]:
+    async def delete_script(script_id: str, request: Request) -> dict[str, Any]:
+        ip = get_client_ip(request, cfg.trust_proxy_headers)
+        limiter.check("delete_script", ip, capacity=10, refill_per_sec=10 / 60.0)
         if not re.fullmatch(r"[a-z0-9_-]{2,48}", script_id):
             raise HTTPException(status_code=400, detail="无效的剧本 ID")
         builtin_ids = (
@@ -321,6 +377,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         script_id: str | None = Query(default=None),
     ) -> dict[str, Any]:
+        ip = get_client_ip(request, cfg.trust_proxy_headers)
+        limiter.check("upload_script", ip, capacity=5, refill_per_sec=5 / 60.0)
         raw_bytes = await request.body()
         if len(raw_bytes) > 200 * 1024:
             raise HTTPException(status_code=413, detail="剧本 JSON 体积不能超过 200KB")
@@ -347,6 +405,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         builtin_ids = {p.stem for p in cfg.scripts_dir.glob("*.json")} if cfg.scripts_dir.exists() else set()
         if sid in builtin_ids or sid == "trouble_brewing":
             raise HTTPException(status_code=400, detail="不能覆盖内置剧本")
+
+        existing_custom = (
+            list(cfg.custom_scripts_dir.glob("*.json"))
+            if cfg.custom_scripts_dir.exists()
+            else []
+        )
+        target = cfg.custom_scripts_dir / f"{sid}.json"
+        if not target.exists() and len(existing_custom) >= cfg.max_custom_scripts:
+            raise HTTPException(
+                status_code=429,
+                detail=f"自定义剧本数量已达上限（最多 {cfg.max_custom_scripts} 个）",
+            )
 
         role_library: dict[str, RoleDef] = dict(manager.catalog_roles)
         for s in manager.scripts.values():
@@ -414,11 +484,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ip = get_client_ip(request, cfg.trust_proxy_headers)
         limiter.check("create_room", ip, capacity=10, refill_per_sec=10 / 60.0)
         try:
-            rt, st_token = manager.create_room(
-                script_id=body.script_id,
-                st_password=body.st_password,
-                vote_mode=body.vote_mode,
-                reveal_on_end=body.reveal_on_end,
+            rt, st_token = await asyncio.to_thread(
+                manager.create_room,
+                body.script_id,
+                body.st_password,
+                body.vote_mode,
+                body.reveal_on_end,
+                hub.active_room_codes(),
             )
         except OverflowError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
@@ -439,7 +511,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_room_public(code: str) -> dict[str, Any]:
         rt = _require_room(code)
         script = manager.get_script(rt.room.settings.script_id)
-        return board_view(rt.room, script, catalog_roles=manager.catalog_roles)
+        return board_view(
+            rt.room,
+            script,
+            catalog_roles=manager.catalog_roles,
+            script_public=manager.get_script_public(script.id),
+        )
 
     @app.post("/api/v1/rooms/{code}/join")
     async def join_room(
@@ -456,7 +533,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         script = manager.get_script(rt.room.settings.script_id)
-        await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+        await hub.broadcast_room(
+            rt,
+            script,
+            catalog_roles=manager.catalog_roles,
+            script_public=manager.get_script_public(script.id),
+            script_full=manager.get_script_full(script.id),
+            catalog_specials=manager.catalog_specials_cache,
+        )
         base = resolve_base_url(request, cfg)
         return {
             "code": rt.room.code,
@@ -473,12 +557,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ip = get_client_ip(request, cfg.trust_proxy_headers)
         limiter.check("st_login", ip, capacity=10, refill_per_sec=10 / 60.0)
         rt = _require_room(code)
-        if not manager.verify_st_password(rt.room, body.password):
+        pw_ok = await asyncio.to_thread(
+            manager.verify_st_password, rt.room, body.password
+        )
+        if not pw_ok:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="说书人口令错误或该房间未设置口令",
             )
-        st_token = manager.issue_new_st_token(rt.room)
+        async with rt.lock:
+            st_token = await asyncio.to_thread(manager.issue_new_st_token, rt.room)
         base = resolve_base_url(request, cfg)
         return {
             "code": rt.room.code,
@@ -503,13 +591,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 can_undo=len(rt.undo_stack) > 0,
                 can_redo=len(rt.redo_stack) > 0,
                 catalog_roles=manager.catalog_roles,
+                catalog_specials=manager.catalog_specials_cache,
+                script_full=manager.get_script_full(script.id),
             )
         if x_player_token is not None:
             seat = manager.find_seat_by_token(rt.room, x_player_token)
             if seat is None:
                 raise HTTPException(status_code=401, detail="无效的玩家会话")
-            return player_view(rt.room, seat, script, catalog_roles=manager.catalog_roles)
-        return board_view(rt.room, script, catalog_roles=manager.catalog_roles)
+            return player_view(
+                rt.room,
+                seat,
+                script,
+                catalog_roles=manager.catalog_roles,
+                script_public=manager.get_script_public(script.id),
+            )
+        return board_view(
+            rt.room,
+            script,
+            catalog_roles=manager.catalog_roles,
+            script_public=manager.get_script_public(script.id),
+        )
 
     @app.post("/api/v1/rooms/{code}/actions")
     async def post_action(
@@ -548,8 +649,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rt = _require_room(code)
         resolved_base = resolve_base_url(request, cfg, requested_base=base)
         target_url = f"{resolved_base}/r/{rt.room.code}/{target}"
-        png = generate_qr_png(target_url)
-        return Response(content=png, media_type="image/png")
+        png = await asyncio.to_thread(generate_qr_png, target_url)
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.websocket("/ws/{code}")
     async def ws_room(websocket: WebSocket, code: str) -> None:

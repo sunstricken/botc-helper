@@ -11,11 +11,46 @@ class _Bucket:
 
 
 class RateLimiter:
-    """Simple per-IP in-memory token bucket rate limiter."""
+    """Simple per-IP in-memory token bucket rate limiter with bounded memory."""
 
-    def __init__(self, enabled: bool = True) -> None:
+    def __init__(
+        self,
+        enabled: bool = True,
+        max_buckets: int = 10_000,
+        stale_after_seconds: float = 1800.0,
+    ) -> None:
         self.enabled = enabled
+        self.max_buckets = max_buckets
+        self.stale_after_seconds = stale_after_seconds
         self._buckets: dict[tuple[str, str], _Bucket] = {}
+        self._last_cleanup: float = time.monotonic()
+
+    def bucket_count(self) -> int:
+        """Return current number of tracked buckets."""
+        return len(self._buckets)
+
+    def cleanup(self, now: float | None = None) -> int:
+        """Purge stale buckets and enforce max_buckets cap."""
+        current = now if now is not None else time.monotonic()
+        removed = 0
+        stale_keys = [
+            k
+            for k, b in self._buckets.items()
+            if current - b.last_ts >= self.stale_after_seconds
+        ]
+        for k in stale_keys:
+            self._buckets.pop(k, None)
+            removed += 1
+
+        if len(self._buckets) > self.max_buckets:
+            overflow = len(self._buckets) - self.max_buckets
+            oldest = sorted(self._buckets.items(), key=lambda item: item[1].last_ts)
+            for k, _ in oldest[:overflow]:
+                self._buckets.pop(k, None)
+                removed += 1
+
+        self._last_cleanup = current
+        return removed
 
     def check(
         self,
@@ -28,9 +63,21 @@ class RateLimiter:
         if not self.enabled:
             return
         now = time.monotonic()
+        if (len(self._buckets) > 1000 and now - self._last_cleanup >= 300.0) or (
+            len(self._buckets) >= self.max_buckets
+        ):
+            self.cleanup(now=now)
+
         key = (bucket_name, client_ip)
         bucket = self._buckets.get(key)
         if bucket is None:
+            if len(self._buckets) >= self.max_buckets:
+                self.cleanup(now=now)
+                if len(self._buckets) >= self.max_buckets:
+                    overflow = len(self._buckets) - self.max_buckets + 1
+                    oldest = sorted(self._buckets.items(), key=lambda item: item[1].last_ts)
+                    for k, _ in oldest[:overflow]:
+                        self._buckets.pop(k, None)
             bucket = _Bucket(tokens=float(capacity - 1), last_ts=now)
             self._buckets[key] = bucket
             return

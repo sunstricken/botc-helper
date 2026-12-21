@@ -7,7 +7,10 @@ import secrets
 import time
 from dataclasses import dataclass, field
 
+from typing import Any
+
 from botc_helper.config import Settings
+from botc_helper.engine.views import build_catalog_specials, build_public_script_dict
 from botc_helper.models.room import Room, RoomSettings, Seat
 from botc_helper.models.script import JinxDef, RoleDef, ScriptDefinition
 from botc_helper.scripts.base import (
@@ -38,6 +41,16 @@ def hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
 
 
 @dataclass
+class SweepResult:
+    """Summary of a single TTL/eviction sweep pass."""
+
+    archived: list[str] = field(default_factory=list)
+    force_closed: list[str] = field(default_factory=list)
+    evicted_from_mem: list[str] = field(default_factory=list)
+    purged_archives: int = 0
+
+
+@dataclass
 class RoomRuntime:
     """In-memory runtime wrapper around a Room."""
 
@@ -46,6 +59,20 @@ class RoomRuntime:
     tasks: list[asyncio.Task[None]] = field(default_factory=list)
     undo_stack: list[str] = field(default_factory=list)
     redo_stack: list[str] = field(default_factory=list)
+
+    def add_task(self, task: asyncio.Task[None]) -> None:
+        self.tasks.append(task)
+
+        def _cleanup(done: asyncio.Task[None]) -> None:
+            try:
+                self.tasks.remove(done)
+            except ValueError:
+                pass
+
+        task.add_done_callback(_cleanup)
+
+    def has_pending_tasks(self) -> bool:
+        return any(not task.done() for task in self.tasks)
 
     def cancel_tasks(self) -> None:
         for task in self.tasks:
@@ -60,14 +87,18 @@ class RoomManager:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.storage: StorageBackend = create_storage(settings)
-        self.catalog_roles: dict[str, RoleDef] = load_catalog_roles(settings.catalog_dir)
-        self.catalog_jinxes: list[JinxDef] = load_catalog_jinxes(settings.catalog_dir)
-        self.scripts: dict[str, ScriptDefinition] = load_all_scripts(
-            settings.scripts_dir,
-            settings.custom_scripts_dir,
-            settings.catalog_dir,
-        )
+        self.catalog_roles: dict[str, RoleDef] = {}
+        self.catalog_jinxes: list[JinxDef] = []
+        self.scripts: dict[str, ScriptDefinition] = {}
+        self.catalog_specials_cache: dict[str, list[dict[str, Any]]] = {
+            "travellers": [],
+            "fabled": [],
+            "loric": [],
+        }
+        self.script_public_cache: dict[str, dict[str, Any]] = {}
+        self.script_full_cache: dict[str, dict[str, Any]] = {}
         self._rooms: dict[str, RoomRuntime] = {}
+        self.reload_scripts()
 
     def reload_scripts(self) -> None:
         self.catalog_roles = load_catalog_roles(self.settings.catalog_dir)
@@ -77,6 +108,13 @@ class RoomManager:
             self.settings.custom_scripts_dir,
             self.settings.catalog_dir,
         )
+        self.catalog_specials_cache = build_catalog_specials(self.catalog_roles)
+        self.script_public_cache = {
+            sid: build_public_script_dict(s) for sid, s in self.scripts.items()
+        }
+        self.script_full_cache = {
+            sid: s.model_dump() for sid, s in self.scripts.items()
+        }
 
     def get_script(self, script_id: str) -> ScriptDefinition:
         if script_id not in self.scripts:
@@ -85,9 +123,18 @@ class RoomManager:
             raise KeyError(f"未找到剧本: {script_id}")
         return self.scripts[script_id]
 
+    def get_script_public(self, script_id: str) -> dict[str, Any] | None:
+        return self.script_public_cache.get(script_id)
+
+    def get_script_full(self, script_id: str) -> dict[str, Any] | None:
+        return self.script_full_cache.get(script_id)
+
     def active_room_count(self) -> int:
         codes = set(self._rooms.keys()) | set(self.storage.list_room_codes())
         return len(codes)
+
+    def in_memory_room_count(self) -> int:
+        return len(self._rooms)
 
     def _generate_room_code(self) -> str:
         existing = set(self._rooms.keys()) | set(self.storage.list_room_codes())
@@ -103,8 +150,11 @@ class RoomManager:
         st_password: str | None = None,
         vote_mode: str = "offline",
         reveal_on_end: bool = True,
+        active_codes: set[str] | None = None,
     ) -> tuple[RoomRuntime, str]:
         """Create a new room and return (RoomRuntime, raw_st_token)."""
+        if self.active_room_count() >= self.settings.max_rooms:
+            self.sweep_detailed(active_codes=active_codes)
         if self.active_room_count() >= self.settings.max_rooms:
             raise OverflowError("当前活跃房间数已达上限")
 
@@ -233,27 +283,110 @@ class RoomManager:
         for rt in self._rooms.values():
             self.storage.save_room(rt.room)
 
+    def dissolve_room(self, code: str) -> bool:
+        """Immediately cancel tasks, remove from memory, and delete room snapshot."""
+        norm = code.strip().upper()
+        rt = self._rooms.pop(norm, None)
+        if rt is not None:
+            rt.cancel_tasks()
+        deleted = self.storage.delete_room(norm)
+        return rt is not None or deleted
+
+    def _expire_room(self, room: Room) -> None:
+        if self.settings.archive_retention_days > 0:
+            self.storage.archive_room(room)
+        else:
+            self.storage.delete_room(room.code)
+
+    def _idle_ttl_for_room(self, room: Room, connected: bool) -> float | None:
+        """Return expiration TTL in seconds for a room given its phase and connection state."""
+        active_ttl = self.settings.room_ttl_hours * 3600.0
+        lobby_ttl = self.settings.lobby_ttl_minutes * 60.0
+        ended_ttl = self.settings.ended_ttl_minutes * 60.0
+        hard_ttl = self.settings.hard_idle_ttl_hours * 3600.0
+
+        if not connected:
+            if room.phase == "lobby":
+                return min(lobby_ttl, active_ttl)
+            if room.phase == "ended":
+                return min(ended_ttl, active_ttl)
+            return active_ttl
+
+        # Connected (possibly hanging browser tab with zero business activity)
+        if room.phase == "lobby" and len(room.seats) == 0:
+            return min(lobby_ttl, hard_ttl)
+        if room.phase == "ended":
+            return min(ended_ttl, hard_ttl)
+        return hard_ttl
+
+    def sweep_detailed(
+        self, now: float | None = None, active_codes: set[str] | None = None
+    ) -> SweepResult:
+        """Run tiered TTL cleanup, hard-idle force-closing, RAM eviction, and archive purge."""
+        current = now if now is not None else time.time()
+        connected = active_codes or set()
+        result = SweepResult()
+        evict_seconds = self.settings.memory_evict_minutes * 60.0
+
+        # 1) Inspect in-memory rooms
+        for code in list(self._rooms.keys()):
+            rt = self._rooms[code]
+            is_connected = code in connected
+            idle = current - rt.room.last_active
+            ttl = self._idle_ttl_for_room(rt.room, is_connected)
+
+            if ttl is not None and idle >= ttl:
+                rt.cancel_tasks()
+                self._expire_room(rt.room)
+                del self._rooms[code]
+                if is_connected:
+                    result.force_closed.append(code)
+                else:
+                    result.archived.append(code)
+                continue
+
+            if (
+                not is_connected
+                and evict_seconds > 0
+                and idle >= evict_seconds
+                and not rt.has_pending_tasks()
+            ):
+                self.storage.save_room(rt.room)
+                del self._rooms[code]
+                result.evicted_from_mem.append(code)
+
+        # 2) Inspect cold rooms on disk without loading active ones into RAM
+        min_possible_ttl = min(
+            self.settings.lobby_ttl_minutes * 60.0,
+            self.settings.ended_ttl_minutes * 60.0,
+            self.settings.room_ttl_hours * 3600.0,
+        )
+        for code in self.storage.list_room_codes():
+            if code in self._rooms or code in connected:
+                continue
+            mtime = self.storage.get_room_mtime(code)
+            if mtime is not None and current - mtime < min_possible_ttl:
+                continue
+            loaded = self.storage.load_room(code)
+            if loaded is None:
+                continue
+            ttl = self._idle_ttl_for_room(loaded, connected=False)
+            if ttl is not None and current - loaded.last_active >= ttl:
+                self._expire_room(loaded)
+                result.archived.append(code)
+
+        # 3) Purge expired archive files
+        if self.settings.archive_retention_days > 0:
+            result.purged_archives = self.storage.purge_expired_archives(
+                self.settings.archive_retention_days * 86400.0,
+                now=current,
+            )
+
+        return result
+
     def sweep(
         self, now: float | None = None, active_codes: set[str] | None = None
     ) -> list[str]:
-        """Archive rooms idle longer than ROOM_TTL_HOURS with no active connections."""
-        current = now if now is not None else time.time()
-        ttl_seconds = self.settings.room_ttl_hours * 3600.0
-        connected = active_codes or set()
-        archived: list[str] = []
-
-        # Include persisted rooms not yet loaded in memory
-        for code in self.storage.list_room_codes():
-            if code not in self._rooms:
-                self.get_room(code)
-
-        for code in list(self._rooms.keys()):
-            if code in connected:
-                continue
-            rt = self._rooms[code]
-            if current - rt.room.last_active >= ttl_seconds:
-                rt.cancel_tasks()
-                self.storage.archive_room(rt.room)
-                del self._rooms[code]
-                archived.append(code)
-        return archived
+        """Archive/delete expired rooms and return list of removed room codes."""
+        res = self.sweep_detailed(now=now, active_codes=active_codes)
+        return res.archived + res.force_closed

@@ -16,3 +16,14 @@ class SqliteStorageBackend(StorageBackend):
 
     def archive_room(self, room: Room) -> None:
         raise NotImplementedError("SQLite storage backend is reserved for future use")
+
+    def delete_room(self, code: str) -> bool:
+        raise NotImplementedError("SQLite storage backend is reserved for future use")
+
+    def get_room_mtime(self, code: str) -> float | None:
+        raise NotImplementedError("SQLite storage backend is reserved for future use")
+
+    def purge_expired_archives(
+        self, max_age_seconds: float, now: float | None = None
+    ) -> int:
+        raise NotImplementedError("SQLite storage backend is reserved for future use")

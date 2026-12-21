@@ -550,16 +550,16 @@ def schedule_dummy_prompts(
                     seat.current_choose = _make_dummy_choose(sn)
                 rt.room.version += 1
                 await asyncio.to_thread(manager.storage.save_room, rt.room)
-            await hub.broadcast_room(rt, script)
+            await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
         except asyncio.CancelledError:
             pass
 
     for sn in target_seats:
         delay = random.uniform(min_d, max_d)
-        rt.tasks.append(asyncio.create_task(_worker(sn, delay, None)))
+        rt.add_task(asyncio.create_task(_worker(sn, delay, None)))
     for sn, step in uniform_choice_steps.items():
         delay = random.uniform(min_d, max_d)
-        rt.tasks.append(asyncio.create_task(_worker(sn, delay, step)))
+        rt.add_task(asyncio.create_task(_worker(sn, delay, step)))
 
 
 def schedule_dummy_info(
@@ -597,8 +597,8 @@ def schedule_dummy_info(
                 _apply_dummy_info(seat)
                 rt.room.version += 1
                 await asyncio.to_thread(manager.storage.save_room, rt.room)
-            await hub.broadcast_room(rt, script)
+            await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
         except asyncio.CancelledError:
             pass
 
-    rt.tasks.append(asyncio.create_task(_worker()))
+    rt.add_task(asyncio.create_task(_worker()))

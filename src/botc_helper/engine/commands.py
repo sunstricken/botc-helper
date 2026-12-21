@@ -535,7 +535,14 @@ async def dispatch(
             script = manager.get_script(room.settings.script_id)
             undo_snapshot = None
             await asyncio.to_thread(manager.storage.save_room, room)
-            await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+            await hub.broadcast_room(
+                rt,
+                script,
+                catalog_roles=manager.catalog_roles,
+                script_public=manager.get_script_public(script.id),
+                script_full=manager.get_script_full(script.id),
+                catalog_specials=manager.catalog_specials_cache,
+            )
             return {"version": room.version, "phase": room.phase, "undone": True}
 
         elif action == "redo":
@@ -556,7 +563,14 @@ async def dispatch(
             script = manager.get_script(room.settings.script_id)
             undo_snapshot = None
             await asyncio.to_thread(manager.storage.save_room, room)
-            await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+            await hub.broadcast_room(
+                rt,
+                script,
+                catalog_roles=manager.catalog_roles,
+                script_public=manager.get_script_public(script.id),
+                script_full=manager.get_script_full(script.id),
+                catalog_specials=manager.catalog_specials_cache,
+            )
             return {"version": room.version, "phase": room.phase, "redone": True}
 
         elif action == "change_script":
@@ -624,7 +638,14 @@ async def dispatch(
                     room.version += 1
                     room.last_active = time.time()
                     await asyncio.to_thread(manager.storage.save_room, room)
-                    await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+                    await hub.broadcast_room(
+                        rt,
+                        script,
+                        catalog_roles=manager.catalog_roles,
+                        script_public=manager.get_script_public(script.id),
+                        script_full=manager.get_script_full(script.id),
+                        catalog_specials=manager.catalog_specials_cache,
+                    )
                     return {"version": room.version, "phase": room.phase, "blocked_by_win": True}
             rt.cancel_tasks()
             for s in room.seats:
@@ -1168,5 +1189,12 @@ async def dispatch(
     if kicked_seat is not None:
         await hub.disconnect_seat(room.code, kicked_seat)
 
-    await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+    await hub.broadcast_room(
+        rt,
+        script,
+        catalog_roles=manager.catalog_roles,
+        script_public=manager.get_script_public(script.id),
+        script_full=manager.get_script_full(script.id),
+        catalog_specials=manager.catalog_specials_cache,
+    )
     return {"version": room.version, "phase": room.phase}

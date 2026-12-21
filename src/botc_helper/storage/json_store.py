@@ -1,5 +1,6 @@
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -30,7 +31,7 @@ class JsonStorageBackend(StorageBackend):
                 tmp_path.unlink(missing_ok=True)
 
     def save_room(self, room: Room) -> None:
-        payload = room.model_dump_json(indent=2)
+        payload = room.model_dump_json()
         self._atomic_write(self._room_path(room.code), payload)
 
     def load_room(self, code: str) -> Room | None:
@@ -51,3 +52,33 @@ class JsonStorageBackend(StorageBackend):
         if src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dst))
+
+    def delete_room(self, code: str) -> bool:
+        path = self._room_path(code)
+        if not path.exists():
+            return False
+        path.unlink(missing_ok=True)
+        return True
+
+    def get_room_mtime(self, code: str) -> float | None:
+        path = self._room_path(code)
+        try:
+            return path.stat().st_mtime
+        except FileNotFoundError:
+            return None
+
+    def purge_expired_archives(
+        self, max_age_seconds: float, now: float | None = None
+    ) -> int:
+        if max_age_seconds <= 0 or not self.archive_dir.exists():
+            return 0
+        current = now if now is not None else time.time()
+        removed = 0
+        for path in self.archive_dir.glob("*.json"):
+            try:
+                if current - path.stat().st_mtime >= max_age_seconds:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except FileNotFoundError:
+                continue
+        return removed
