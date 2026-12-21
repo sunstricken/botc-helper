@@ -209,8 +209,9 @@ class RoomManager:
                     target = unbound[0]
                     target.name = clean_name
                 elif room.phase == "lobby":
-                    if len(room.seats) >= 15:
-                        raise ValueError("房间已满（最多 15 人）")
+                    std_count = len([s for s in room.seats if not s.is_traveller])
+                    if std_count >= 15:
+                        raise ValueError("房间已满（最多 15 名标准玩家）")
                     target = Seat(seat_num=len(room.seats) + 1, name=clean_name)
                     room.seats.append(target)
                 else:

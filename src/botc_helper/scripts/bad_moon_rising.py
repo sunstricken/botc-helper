@@ -156,7 +156,7 @@ class DevilsAdvocateHandler(RoleHandler):
     def apply_decision(self, ctx: NightContext, seat: Seat, choices: list[int]) -> DecisionEffect:
         if not choices or ctx.is_impaired(seat):
             return DecisionEffect()
-        return DecisionEffect(add_reminders=[(choices[0], "devils_advocate", "免死", True)])
+        return DecisionEffect(add_reminders=[(choices[0], "devils_advocate", "免死", False)])
 
 
 @register_role("assassin")

@@ -41,7 +41,7 @@ class ClockmakerHandler(RoleHandler):
 @register_role("dreamer")
 class DreamerHandler(RoleHandler):
     def build_player_prompt(self, ctx: NightContext, seat: Seat) -> ChoosePrompt:
-        return ChoosePrompt(step_id="", text="筑梦师：请选择除你以外的一名玩家", count=1, allow_self=False, allow_dead=True)
+        return ChoosePrompt(step_id="", text="筑梦师：请选择除你以外的一名玩家", count=1, allow_self=False, allow_dead=True, allow_traveller=False)
 
     def suggest_info(self, ctx: NightContext, seat: Seat, choices: list[int]) -> InfoSuggestion:
         if not choices:
@@ -198,7 +198,7 @@ class WitchHandler(RoleHandler):
         ]
         return DecisionEffect(
             remove_reminders=removals,
-            add_reminders=[(choices[0], "witch", "被诅咒", True)],
+            add_reminders=[(choices[0], "witch", "被诅咒", False)],
         )
 
 
@@ -211,7 +211,7 @@ class CerenovusHandler(RoleHandler):
         if not choices or ctx.is_impaired(seat):
             return DecisionEffect()
         return DecisionEffect(
-            add_reminders=[(choices[0], "cerenovus", "疯狂", True)],
+            add_reminders=[(choices[0], "cerenovus", "疯狂", False)],
             notes=[f"已为 {choices[0]}号 贴上「疯狂」标记，请发送私密提示告知必须疯狂证明的角色"],
         )
 

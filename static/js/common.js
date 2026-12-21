@@ -25,14 +25,16 @@ export const BASE_DISTRIBUTION = {
 };
 
 export function computeExpectedCounts(seats, script) {
-  const n = (seats || []).length;
+  const stdSeats = (seats || []).filter((s) => !s.is_traveller);
+  const travellerCount = (seats || []).length - stdSeats.length;
+  const n = stdSeats.length;
   const base = BASE_DISTRIBUTION[n];
   const actual = { townsfolk: 0, outsider: 0, minion: 0, demon: 0 };
   const roles = (script && script.roles) || [];
   const roleMap = new Map(roles.map((r) => [r.id, r]));
   const mods = [];
 
-  for (const s of seats || []) {
+  for (const s of stdSeats) {
     if (!s.role_id) continue;
     const r = roleMap.get(s.role_id);
     if (!r) continue;
@@ -41,7 +43,7 @@ export function computeExpectedCounts(seats, script) {
   }
 
   if (!base) {
-    return { supported: false, count: n, actual, expected: null, modifiers: [] };
+    return { supported: false, count: n, travellerCount, actual, expected: null, modifiers: [] };
   }
 
   const expected = {
@@ -60,7 +62,7 @@ export function computeExpectedCounts(seats, script) {
     if (parts.length) modifierLabels.push(`${r.name}：${parts.join("、")}`);
   }
 
-  return { supported: true, count: n, actual, expected, modifiers: modifierLabels };
+  return { supported: true, count: n, travellerCount, actual, expected, modifiers: modifierLabels };
 }
 
 const RECENT_KEY = "botc.recent";

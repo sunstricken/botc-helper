@@ -199,6 +199,7 @@ def build_night_queue(room: Room, script: ScriptDefinition) -> list[dict[str, An
                     "highlights": highlights,
                     "reminder": reminder_text,
                     "has_choice": prompt is not None,
+                    "choice_count": prompt.count if prompt else 0,
                     "done": False,
                 }
             )
@@ -353,9 +354,14 @@ def apply_decision_for_step(
         target = ctx.seat_by_num(target_sn)
         if target:
             expires = "manual"
-            if (role_id, label) == ("poisoner", "中毒"):
+            if (role_id, label) in (
+                ("poisoner", "中毒"),
+                ("devils_advocate", "免死"),
+                ("witch", "被诅咒"),
+                ("cerenovus", "疯狂"),
+            ):
                 expires = "dusk"
-            elif (role_id, label) in (("monk", "被保护"), ("imp", "死亡")):
+            elif (role_id, label) in (("monk", "被保护"), ("innkeeper", "被保护")) or label == "死亡":
                 expires = "dawn"
             target.reminders.append(
                 Reminder(

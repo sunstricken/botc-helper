@@ -248,6 +248,7 @@ function renderNightCards(view) {
     const validSeats = view.seats.filter((s) => {
       if (!choose.allow_self && s.seat_num === me.seat_num) return false;
       if (!choose.allow_dead && !s.alive) return false;
+      if (choose.allow_traveller === false && s.is_traveller) return false;
       return true;
     });
     chooseEl.innerHTML = `

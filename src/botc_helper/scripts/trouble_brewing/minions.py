@@ -50,7 +50,7 @@ class PoisonerHandler(RoleHandler):
             )
         return DecisionEffect(
             remove_reminders=removals,
-            add_reminders=[(choices[0], "poisoner", "中毒", True)],
+            add_reminders=[(choices[0], "poisoner", "中毒", False)],
         )
 
     def suggest_info(

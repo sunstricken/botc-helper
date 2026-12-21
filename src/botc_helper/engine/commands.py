@@ -144,11 +144,13 @@ async def dispatch(
                     raise CommandError("不能选择自己")
                 if not prompt.allow_dead and not target.alive:
                     raise CommandError("不能选择已死亡的玩家")
+                if not prompt.allow_traveller and target.is_traveller:
+                    raise CommandError("不能选择旅行者")
 
             prompt.choices = raw_choices
             prompt.submitted = True
 
-            # Check whether this belongs to an active waking step or a dummy non-waking seat
+            # Check whether this belongs to the current active waking step
             matched_step = next(
                 (
                     st
@@ -160,14 +162,16 @@ async def dispatch(
                 None,
             )
             if matched_step is not None:
-                room.night_step_state["submitted"] = True
-                room.night_step_state["choices"] = raw_choices
-                if not matched_step.get("has_choice"):
-                    sug = night_engine.compute_suggestion_for_step(
-                        room, script, matched_step, raw_choices
-                    )
-                    room.night_step_state["confirmed"] = True
-                    room.night_step_state["suggestion"] = asdict(sug)
+                cur_step = night_engine.current_night_step(room)
+                if cur_step is not None and cur_step["step_id"] == matched_step["step_id"]:
+                    room.night_step_state["submitted"] = True
+                    room.night_step_state["choices"] = raw_choices
+                    if not matched_step.get("has_choice"):
+                        sug = night_engine.compute_suggestion_for_step(
+                            room, script, matched_step, raw_choices
+                        )
+                        room.night_step_state["confirmed"] = True
+                        room.night_step_state["suggestion"] = asdict(sug)
             else:
                 night_engine.schedule_dummy_info(manager, hub, rt, seat.seat_num)
 
@@ -464,8 +468,9 @@ async def dispatch(
             _add_log(rt, f"设置占卜师干扰项：{rh_seat}号" if rh_seat else "清除占卜师干扰项")
 
         elif action == "deal":
-            if len(room.seats) < 5:
-                raise CommandError("至少需要 5 名玩家才能发牌开局")
+            std_seats = [s for s in room.seats if not s.is_traveller]
+            if len(std_seats) < 5:
+                raise CommandError("至少需要 5 名标准玩家才能发牌开局")
             unassigned = [s for s in room.seats if not s.role_id]
             if unassigned:
                 raise CommandError("仍有座位未分配角色，请先配牌")
@@ -773,6 +778,50 @@ async def dispatch(
                 if seat.alive:
                     seat.alive = False
                     died.append(sn)
+            # Check Scarlet Woman takeover if a demon died during the night without an existing living demon
+            if died:
+                alive_demons_now = [
+                    s
+                    for s in room.seats
+                    if s.alive
+                    and not s.is_traveller
+                    and (r := script.get_role(s.role_id or ""))
+                    and r.team == "demon"
+                ]
+                dead_demon_seat = next(
+                    (
+                        s
+                        for sn in died
+                        if (s := _find_seat(rt, sn))
+                        and (r := script.get_role(s.role_id or ""))
+                        and r.team == "demon"
+                    ),
+                    None,
+                )
+                if dead_demon_seat is not None and not alive_demons_now:
+                    alive_before = len([s for s in room.seats if s.alive and not s.is_traveller]) + len(
+                        [sn for sn in died if not _find_seat(rt, sn).is_traveller]
+                    )
+                    sw = day_engine.scarlet_woman_successor(room, script, alive_before)
+                    if sw is not None:
+                        dead_role = script.get_role(dead_demon_seat.role_id or "")
+                        if not sw.original_role_id:
+                            sw.original_role_id = sw.role_id
+                        sw.role_id = dead_demon_seat.role_id
+                        sw.apparent_role_id = None
+                        sw.reminders.append(
+                            Reminder(
+                                id=uuid.uuid4().hex[:8],
+                                role_id="scarlet_woman",
+                                label="是恶魔",
+                                single_round=False,
+                            )
+                        )
+                        room.pending_sw_notify_seat = sw.seat_num
+                        _add_log(
+                            rt,
+                            f"恶魔在夜间死亡且此前存活 {alive_before} 人（≥5），红唇女郎 {sw.seat_num}号({sw.name}) 已接任为「{dead_role.name if dead_role else dead_demon_seat.role_id}」，将在今晚唤醒通知！",
+                        )
             # Clear dawn-expiring reminders and poison from any Poisoner who died tonight
             dead_poisoners = {
                 sn
@@ -962,7 +1011,9 @@ async def dispatch(
 
         elif action == "reset_game":
             rt.cancel_tasks()
-            for s in room.seats:
+            kept_seats = [s for s in room.seats if not s.is_traveller]
+            for idx, s in enumerate(kept_seats, start=1):
+                s.seat_num = idx
                 s.role_id = None
                 s.apparent_role_id = None
                 s.original_role_id = None
@@ -974,6 +1025,7 @@ async def dispatch(
                 s.current_choose = None
                 s.current_info = None
                 s.info_history = []
+            room.seats = kept_seats
             room.phase = "lobby"
             room.day_num = 0
             room.night_num = 0

@@ -26,6 +26,7 @@ class ChoosePrompt(BaseModel):
     count: int = 1
     allow_self: bool = True
     allow_dead: bool = True
+    allow_traveller: bool = True
     is_dummy: bool = False
     submitted: bool = False
     choices: list[int] = Field(default_factory=list)

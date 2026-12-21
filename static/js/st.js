@@ -391,12 +391,13 @@ function renderRingCenter(view) {
 
   if (view.phase === "lobby") {
     const dist = computeExpectedCounts(view.seats, view.script);
+    const travText = dist.travellerCount ? ` + ${dist.travellerCount} 旅行者` : "";
     const sub = dist.supported
       ? `推荐 镇${dist.expected.townsfolk} / 外${dist.expected.outsider} / 爪${dist.expected.minion} / 魔${dist.expected.demon}`
-      : `当前 ${n} 人（支持 5–15 人）`;
+      : `当前标准 ${dist.count} 人（支持 5–15 人）${travText}`;
     return `
       <div style="color:var(--gold);">${uiIcon("grimoire", 26)}</div>
-      <div class="circle-center-title">准备大厅 · ${n} 人</div>
+      <div class="circle-center-title">准备大厅 · ${dist.count} 人${travText}</div>
       <div class="circle-center-sub">${sub}</div>
     `;
   }
@@ -540,21 +541,23 @@ function renderBoard(view) {
 function travellerAddHtml(view) {
   const list = (view.catalog_specials && view.catalog_specials.travellers) || [];
   if (!list.length) return "";
+  const atCap = view.seats.length >= 20;
   return `
     <details class="clean-details" style="margin-top:8px;">
-      <summary><span>添加旅行者（支持 16–20 人 / 中途入场）</span><span>${uiIcon("chevron", 14)}</span></summary>
+      <summary><span>添加旅行者（${atCap ? "已达 20 人上限" : "支持 16–20 人 / 中途入场"}）</span><span>${uiIcon("chevron", 14)}</span></summary>
       <div class="stack" style="gap:6px; padding-bottom:10px;">
-        <input id="st-trav-name" type="text" maxlength="24" placeholder="旅行者昵称（如：阿旅）" style="padding:7px 10px; font-size:13px;" />
+        ${atCap ? `<div class="badge warn" style="white-space:normal;">总人数已达 20 人上限，无法继续添加旅行者。</div>` : ""}
+        <input id="st-trav-name" type="text" maxlength="24" placeholder="旅行者昵称（如：阿旅）" style="padding:7px 10px; font-size:13px;" ${atCap ? "disabled" : ""} />
         <div class="row-nowrap">
-          <select id="st-trav-role" style="flex:1.4; padding:7px 8px; font-size:13px;">
+          <select id="st-trav-role" style="flex:1.4; padding:7px 8px; font-size:13px;" ${atCap ? "disabled" : ""}>
             ${list.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}
           </select>
-          <select id="st-trav-align" style="flex:0.8; padding:7px 8px; font-size:13px;">
+          <select id="st-trav-align" style="flex:0.8; padding:7px 8px; font-size:13px;" ${atCap ? "disabled" : ""}>
             <option value="good">善良</option>
             <option value="evil">邪恶</option>
           </select>
         </div>
-        <button type="button" id="st-trav-add-btn" class="secondary sm">添加旅行者</button>
+        <button type="button" id="st-trav-add-btn" class="secondary sm" ${atCap ? "disabled" : ""}>${atCap ? "已达上限（20 人）" : "添加旅行者"}</button>
       </div>
     </details>
   `;
@@ -580,7 +583,9 @@ function renderDock(view) {
   if (view.phase === "lobby" || view.phase === "setup") {
     navDot.classList.add("hidden");
     const dist = computeExpectedCounts(view.seats, view.script);
-    const allAssigned = view.seats.length >= 5 && view.seats.every((s) => !!s.role_id);
+    const stdCount = dist.count;
+    const travCount = dist.travellerCount || 0;
+    const allAssigned = stdCount >= 5 && view.seats.every((s) => !!s.role_id);
     const teams = [
       ["townsfolk", "镇民"],
       ["outsider", "外来者"],
@@ -592,7 +597,7 @@ function renderDock(view) {
         <h3 style="margin:0; font-size:16px; display:flex; align-items:center; gap:6px;">
           ${uiIcon("grimoire", 18)} ${view.phase === "lobby" ? "准备与配牌" : "发牌就绪"}
         </h3>
-        <span class="badge gold">${view.seats.length} / 15 人</span>
+        <span class="badge gold">${stdCount} / 15 人${travCount ? ` (+${travCount}旅)` : ""}</span>
       </div>
       <div class="dist-grid" style="margin-bottom:10px;">
         ${teams
@@ -691,7 +696,7 @@ function renderDock(view) {
 
     const actorSeat = view.seats.find((s) => s.seat_num === step.seat_num);
     const submitted = actorSeat && actorSeat.current_choose && actorSeat.current_choose.submitted;
-    const neededCount = step.role_id === "fortune_teller" ? 2 : 1;
+    const neededCount = Math.max(1, Number(step.choice_count || (step.role_id === "fortune_teller" ? 2 : 1)));
 
     if (nightDraftStepId !== step.step_id) {
       nightDraftStepId = step.step_id;
@@ -916,10 +921,15 @@ function renderDock(view) {
 
   if (view.phase === "dawn") {
     navDot.classList.remove("hidden");
-    const pendingSet = new Set(view.pending_deaths || []);
+    const pendingList = view.pending_deaths || [];
+    const pendingSet = new Set(pendingList);
+    const statusBar = pendingList.length
+      ? `<div class="alert-bar crimson" style="margin-bottom:8px;"><span>${uiIcon("skull", 14)} <strong>当前已预选今晚死亡：</strong>${pendingList.map((n) => `${n}号`).join("、")}（点击座位可取消或增选，直接点下方按钮即可公开）</span></div>`
+      : `<div class="alert-bar gold" style="margin-bottom:8px;"><span>${uiIcon("sun", 14)} <strong>当前为平安夜（无人死亡）</strong>，如需增选请点击座位。</span></div>`;
     dock.innerHTML = `
       <h3 style="margin:0 0 8px; display:flex; align-items:center; gap:6px;">${uiIcon("sun", 18)} 黎明死亡确认</h3>
-      <div class="muted" style="margin-bottom:8px;">点选今晚最终死亡的玩家；公开前不会同步给玩家与大屏。</div>
+      ${statusBar}
+      <div class="muted" style="margin-bottom:8px;">公开前不会同步给玩家与大屏。</div>
       ${(view.pending_dawn_notes || []).map((n) => `<div class="badge warn" style="margin-bottom:4px; white-space:normal;">${escapeHtml(n)}</div>`).join("")}
       <div class="choice-grid">
         ${view.seats
@@ -928,7 +938,7 @@ function renderDock(view) {
           <button type="button" class="choice-btn ${pendingSet.has(s.seat_num) ? "danger-selected" : ""}" data-dawn-seat="${s.seat_num}">
             <strong style="color:var(--gold);">#${s.seat_num}</strong>
             <span>${escapeHtml(s.name)}</span>
-            ${s.alive ? "" : `<span class="muted" style="font-size:10px;">已死</span>`}
+            ${pendingSet.has(s.seat_num) ? `<span class="badge evil" style="font-size:10px; padding:1px 5px;">✓ 待死亡</span>` : !s.alive ? `<span class="muted" style="font-size:10px;">已死</span>` : ""}
           </button>`
           )
           .join("")}
