@@ -1535,3 +1535,188 @@ th { color: var(--muted); }
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border-subtle);
 }
+
+/* ==========================================================================
+   门户百科入口 & 独立 Wiki 百科页面
+   ========================================================================== */
+.portal-wiki-grid {
+  width: 100%;
+  max-width: 440px;
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.portal-wiki-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+  transition: transform 0.1s, border-color 0.15s, background 0.15s;
+}
+.portal-wiki-card:hover {
+  border-color: var(--gold);
+  background: rgba(212, 175, 55, 0.08);
+  transform: translateY(-1px);
+}
+.portal-wiki-card strong { font-size: 13px; color: #f6df8f; display: flex; align-items: center; gap: 5px; }
+.portal-wiki-card span { font-size: 11px; color: var(--muted); }
+
+.wiki-container {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 12px 14px 40px;
+}
+.wiki-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.wiki-tabs::-webkit-scrollbar { display: none; }
+.wiki-tabs .seg-btn { flex: 1 0 auto; white-space: nowrap; }
+
+.wiki-h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #f6df8f;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wiki-h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.wiki-p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+}
+.wiki-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.wiki-two-col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.wiki-step-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 720px) {
+  .wiki-two-col { grid-template-columns: 1fr 1fr; }
+  .wiki-step-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+}
+
+.wiki-script-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .wiki-script-picker { grid-template-columns: 1fr; }
+}
+.wiki-script-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-subtle);
+  text-align: left;
+  color: var(--text);
+  white-space: normal;
+}
+.wiki-script-card.active {
+  border-color: var(--gold);
+  background: rgba(212, 175, 55, 0.12);
+}
+
+.wiki-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wiki-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--muted);
+}
+.wiki-pill.active {
+  background: var(--gold-soft);
+  border-color: var(--gold);
+  color: #f6df8f;
+}
+
+.wiki-role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.wiki-role-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  white-space: normal;
+  transition: transform 0.1s, border-color 0.15s;
+}
+.wiki-role-card:hover { transform: translateY(-1px); border-color: var(--gold); }
+.wiki-role-card.team-townsfolk { border-color: rgba(79, 134, 247, 0.28); }
+.wiki-role-card.team-outsider { border-color: rgba(34, 184, 207, 0.28); }
+.wiki-role-card.team-minion { border-color: rgba(234, 88, 12, 0.32); }
+.wiki-role-card.team-demon { border-color: rgba(220, 38, 38, 0.38); }
+.wiki-role-card.team-traveller { border-color: rgba(168, 85, 247, 0.35); }
+.wiki-role-card.team-fabled { border-color: rgba(212, 175, 55, 0.35); }
+.wiki-role-card.team-loric { border-color: rgba(16, 185, 129, 0.35); }
+.wiki-role-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wiki-role-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

@@ -21,6 +21,10 @@ document.getElementById("ico-recover-btn").innerHTML = uiIcon("key", 18);
 document.getElementById("ico-upload-btn").innerHTML = uiIcon("upload", 15);
 document.getElementById("ico-upload-title").innerHTML = uiIcon("upload", 18);
 document.getElementById("btn-close-upload").innerHTML = uiIcon("close", 18);
+document.getElementById("ico-wiki-rules").innerHTML = uiIcon("sparkles", 14);
+document.getElementById("ico-wiki-scripts").innerHTML = uiIcon("book", 14);
+document.getElementById("ico-wiki-roles").innerHTML = uiIcon("users", 14);
+document.getElementById("ico-wiki-st").innerHTML = uiIcon("grimoire", 14);
 
 let selectedVoteMode = "offline";
 let scriptsCache = [];
@@ -322,4 +326,10 @@ document.getElementById("btn-submit-upload").addEventListener("click", async () 
 });
 
 renderRecentRooms();
-loadScripts();
+const initParams = new URLSearchParams(window.location.search);
+const initMode = initParams.get("mode");
+const initScript = initParams.get("script");
+if (initMode && ["join", "create", "recover"].includes(initMode)) {
+  switchMode(initMode);
+}
+loadScripts(initScript || null);

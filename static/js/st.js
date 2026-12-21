@@ -873,7 +873,7 @@ function renderDock(view) {
 
         <div class="row-nowrap">
           <span class="night-step-num">1</span>
-          <button type="button" id="n-push-choose" class="secondary" style="flex:1;">${step.has_choice ? "推送选人卡给玩家" : "推送假选人卡（可选·防场外）"}</button>
+          <button type="button" id="n-push-choose" class="secondary" style="flex:1;">${step.has_choice ? "推送选人卡给玩家" : "推送空选人卡（可选）"}</button>
           <span class="badge ${submitted ? "ok" : stState.pushed ? "warn" : ""}">${submitted ? "已提交" : stState.pushed ? "等待中" : "未推送"}</span>
         </div>
 
@@ -1429,7 +1429,10 @@ function renderSeatSheet(view) {
 
   const roleObj = roles.find((r) => r.id === seat.role_id);
   const currentAbilityHtml = roleObj?.ability
-    ? `<div class="muted" style="font-size:12px; line-height:1.45; margin-top:4px; padding:6px 8px; background:rgba(255,255,255,0.03); border-radius:8px;">${escapeHtml(roleObj.ability)}</div>`
+    ? `<div class="muted" style="font-size:12px; line-height:1.45; margin-top:4px; padding:6px 8px; background:rgba(255,255,255,0.03); border-radius:8px;">
+        <div>${escapeHtml(roleObj.ability)}</div>
+        <div style="margin-top:4px;"><a href="${escapeHtml(apiUrl(`/wiki?role=${encodeURIComponent(roleObj.id)}`))}" target="_blank" rel="noopener" style="color:var(--gold); font-size:11px; text-decoration:none;">查看 Wiki 裁决 ↗</a></div>
+      </div>`
     : "";
 
   const roleGridHtml = ["townsfolk", "outsider", "minion", "demon"]
@@ -1809,7 +1812,7 @@ function renderSettingsSheet(view) {
         </label>
         <label class="row" style="cursor:pointer; font-size:13px;">
           <input id="set-uniform-night" type="checkbox" style="width:18px; height:18px;" ${view.settings.uniform_night_cards !== false ? "checked" : ""} />
-          <span>入夜首波统一随机推送选人卡（防震动场外）</span>
+          <span>入夜首波统一随机推送选人卡</span>
         </label>
       </div>
 
@@ -1971,6 +1974,10 @@ function renderScriptSheet(view) {
     : "";
 
   body.innerHTML = `
+    <div class="space-between" style="margin-bottom:8px;">
+      <span class="muted" style="font-size:12px;">${escapeHtml(script.name || "")}</span>
+      <a href="${escapeHtml(apiUrl(`/wiki?tab=scripts&script=${encodeURIComponent(script.id || "trouble_brewing")}`))}" target="_blank" rel="noopener" class="badge gold" style="text-decoration:none; font-size:11px;">打开完整规则百科 ↗</a>
+    </div>
     <div class="segmented" style="margin-bottom:10px;">
       <button type="button" class="seg-btn ${stScriptTab === "roles" ? "active" : ""}" data-st-stab="roles">角色能力</button>
       <button type="button" class="seg-btn ${stScriptTab === "first" ? "active" : ""}" data-st-stab="first">首夜顺序</button>

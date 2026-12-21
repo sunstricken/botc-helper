@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>钟楼百科与指南 - 血染钟楼</title>
+  <link rel="stylesheet" href="__BASE__/static/css/app.css?v=__ASSET_VER__" />
+  <script>window.BOTC = { base: "__BASE__", code: "__ROOM_CODE__" };</script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-left">
+      <a href="__BASE__/" class="room-chip" id="wiki-back-home" style="text-decoration:none; letter-spacing:0;">← 首页</a>
+      <strong style="font-size:14px; color:#f6df8f; white-space:nowrap;">钟楼百科与指南</strong>
+    </div>
+    <div class="header-right">
+      <a href="__BASE__/?mode=create" class="badge gold" style="text-decoration:none; padding:5px 10px;">去建房</a>
+    </div>
+  </header>
+
+  <main class="wiki-container">
+    <div class="wiki-tabs" role="tablist" id="wiki-tabs">
+      <button type="button" class="seg-btn active" data-tab="rules">新手入门</button>
+      <button type="button" class="seg-btn" data-tab="glossary">术语与 Q&amp;A</button>
+      <button type="button" class="seg-btn" data-tab="scripts">剧本指南</button>
+      <button type="button" class="seg-btn" data-tab="roles">角色百科</button>
+      <button type="button" class="seg-btn" data-tab="st">说书人手册</button>
+    </div>
+
+    <div id="wiki-loading" class="card" style="text-align:center; padding:32px 16px;">
+      <div class="muted">正在加载官方规则与角色百科...</div>
+    </div>
+
+    <section id="tab-rules" class="wiki-panel hidden stack"></section>
+    <section id="tab-glossary" class="wiki-panel hidden stack"></section>
+    <section id="tab-scripts" class="wiki-panel hidden stack"></section>
+    <section id="tab-roles" class="wiki-panel hidden stack">
+      <div class="card stack" style="gap:10px;">
+        <div class="row-nowrap">
+          <input id="wiki-role-search" type="search" placeholder="搜索角色名、能力、攻略关键词（如：酒鬼、疯狂、毒）..." style="flex:1;" />
+          <span class="badge gold" id="wiki-role-count">0</span>
+        </div>
+        <div class="wiki-filter-row" id="wiki-edition-filter">
+          <button type="button" class="wiki-pill active" data-ed="all">全部</button>
+          <button type="button" class="wiki-pill" data-ed="trouble_brewing">暗流涌动</button>
+          <button type="button" class="wiki-pill" data-ed="bad_moon_rising">黯月初升</button>
+          <button type="button" class="wiki-pill" data-ed="sects_and_violets">梦殒春宵</button>
+          <button type="button" class="wiki-pill" data-ed="experimental">扩展角色</button>
+          <button type="button" class="wiki-pill" data-ed="traveller">旅行者</button>
+          <button type="button" class="wiki-pill" data-ed="special">传奇与奇遇</button>
+        </div>
+        <div class="segmented" id="wiki-team-filter">
+          <button type="button" class="seg-btn active" data-team="all">全部阵营</button>
+          <button type="button" class="seg-btn" data-team="townsfolk">镇民</button>
+          <button type="button" class="seg-btn" data-team="outsider">外来者</button>
+          <button type="button" class="seg-btn" data-team="minion">爪牙</button>
+          <button type="button" class="seg-btn" data-team="demon">恶魔</button>
+        </div>
+      </div>
+      <div id="wiki-role-grid" class="wiki-role-grid"></div>
+    </section>
+    <section id="tab-st" class="wiki-panel hidden stack"></section>
+  </main>
+
+  <!-- 角色详情抽屉 -->
+  <div id="role-sheet" class="sheet-backdrop hidden">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="role-sheet-title">角色详情</h3>
+        <button type="button" id="role-sheet-close" class="icon-btn" aria-label="关闭"></button>
+      </div>
+      <div class="sheet-body" id="role-sheet-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="__BASE__/static/js/wiki.js?v=__ASSET_VER__"></script>
+</body>
+</html>

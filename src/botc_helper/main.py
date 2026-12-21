@@ -163,6 +163,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def page_portal() -> HTMLResponse:
         return _render_html(cfg, "portal.html", asset_version=asset_version)
 
+    @app.get("/wiki", response_class=HTMLResponse)
+    async def page_wiki() -> HTMLResponse:
+        return _render_html(cfg, "wiki.html", asset_version=asset_version)
+
+    @app.get("/wiki/role/{role_id}", response_class=HTMLResponse)
+    async def page_wiki_role(role_id: str) -> HTMLResponse:
+        return _render_html(cfg, "wiki.html", asset_version=asset_version)
+
     @app.get("/r/{code}/st", response_class=HTMLResponse)
     async def page_st(code: str) -> HTMLResponse:
         return _render_html(cfg, "st.html", room_code=code.strip().upper(), asset_version=asset_version)
@@ -174,6 +182,85 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/r/{code}/board", response_class=HTMLResponse)
     async def page_board(code: str) -> HTMLResponse:
         return _render_html(cfg, "board.html", room_code=code.strip().upper(), asset_version=asset_version)
+
+    @app.get("/api/v1/wiki")
+    async def get_wiki() -> dict[str, Any]:
+        guides_path = cfg.wiki_dir / "guides_zh.json"
+        role_guides_path = cfg.wiki_dir / "role_guides_zh.json"
+        guides = (
+            json.loads(guides_path.read_text(encoding="utf-8"))
+            if guides_path.exists()
+            else {}
+        )
+        role_guides: dict[str, Any] = (
+            json.loads(role_guides_path.read_text(encoding="utf-8"))
+            if role_guides_path.exists()
+            else {}
+        )
+
+        edition_names = {
+            "trouble_brewing": "暗流涌动",
+            "bad_moon_rising": "黯月初升",
+            "sects_and_violets": "梦殒春宵",
+            "experimental": "扩展角色",
+            "traveller": "旅行者",
+            "fabled": "传奇角色",
+            "loric": "奇遇角色",
+        }
+        builtin_role_edition: dict[str, str] = {}
+        role_objects: dict[str, RoleDef] = {}
+        for ed_id in ("trouble_brewing", "bad_moon_rising", "sects_and_violets"):
+            script_obj = manager.scripts.get(ed_id)
+            if not script_obj:
+                continue
+            for r in script_obj.roles:
+                role_objects[r.id] = r
+                builtin_role_edition.setdefault(r.id, ed_id)
+        for r in manager.catalog_roles.values():
+            role_objects.setdefault(r.id, r)
+
+        role_names = {rid: r.name for rid, r in role_objects.items()}
+        enriched_jinxes = [
+            {
+                "role1": j.role1,
+                "role2": j.role2,
+                "role1_name": j.role1_name or role_names.get(j.role1, j.role1),
+                "role2_name": j.role2_name or role_names.get(j.role2, j.role2),
+                "reason": j.reason,
+            }
+            for j in manager.catalog_jinxes
+        ]
+
+        roles_out: list[dict[str, Any]] = []
+        for r in role_objects.values():
+            if r.id in builtin_role_edition:
+                ed = builtin_role_edition[r.id]
+            elif r.team == "traveller":
+                ed = "traveller"
+            elif r.team == "fabled":
+                ed = "fabled"
+            elif r.team == "loric":
+                ed = "loric"
+            else:
+                ed = "experimental"
+            related_jinxes = [
+                j for j in enriched_jinxes if j["role1"] == r.id or j["role2"] == r.id
+            ]
+            roles_out.append(
+                {
+                    **r.model_dump(),
+                    "edition": ed,
+                    "edition_name": edition_names.get(ed, ed),
+                    "guide": role_guides.get(r.id),
+                    "jinxes": related_jinxes,
+                }
+            )
+
+        return {
+            "guides": guides,
+            "roles": roles_out,
+            "jinxes": enriched_jinxes,
+        }
 
     @app.get("/api/v1/catalog")
     async def get_catalog() -> dict[str, Any]:

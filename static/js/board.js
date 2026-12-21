@@ -168,7 +168,7 @@ function render(view) {
   const spText = specials.length ? ` · ${specials.map((x) => x.name).join("/")}` : "";
   document.getElementById("b-sub").textContent = view.reveal
     ? `${view.seats.length} 人 · 终局公开魔典${spText}`
-    : `${view.seats.length} 人 · 公共广场（无剧透）${spText}`;
+    : `${view.seats.length} 人 · 公共广场${spText}`;
 
   const phaseEl = document.getElementById("b-phase");
   phaseEl.textContent = phaseLabel(view.phase, view.day_num, view.night_num);

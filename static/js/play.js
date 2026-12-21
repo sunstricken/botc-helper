@@ -103,7 +103,7 @@ document.querySelectorAll("#p-script-filter .seg-btn").forEach((btn) => {
 });
 
 document.getElementById("p-notes-clear").addEventListener("click", () => {
-  if (window.confirm("确定清空所有本地座位笔记吗？")) {
+  if (window.confirm("确定清空所有座位笔记吗？")) {
     saveNotes({});
     if (latestView) renderNotes(latestView);
   }
@@ -429,7 +429,10 @@ function renderScriptRef(view) {
   if (!view.script || !view.script.roles) return;
   const specials = [...(view.fabled || []), ...(view.loric || [])];
   const jinxes = view.script.jinxes || [];
-  let headerHtml = "";
+  let headerHtml = `<div class="space-between" style="margin-bottom:8px;">
+    <span class="muted" style="font-size:12px;">${escapeHtml(view.script.name || "")}</span>
+    <a href="${escapeHtml(apiUrl(`/wiki?tab=scripts&script=${encodeURIComponent(view.script.id || "trouble_brewing")}`))}" target="_blank" rel="noopener" class="badge gold" style="text-decoration:none; font-size:11px;">完整规则百科 ↗</a>
+  </div>`;
   if (specials.length) {
     headerHtml += `<div class="card-sub stack" style="margin-bottom:8px; gap:6px;">
       <strong style="font-size:13px; color:var(--gold);">本局传奇 / 奇遇角色</strong>
@@ -500,6 +503,7 @@ function renderScriptRef(view) {
           <span class="badge ${teamBadgeClass(r.team)}" style="font-size:10px; padding:1px 6px;">${teamLabel(r.team)}</span>
           ${r.first_night ? '<span class="badge gold" style="font-size:10px; padding:1px 6px;">首夜</span>' : ""}
           ${r.other_night ? '<span class="badge" style="font-size:10px; padding:1px 6px;">他夜</span>' : ""}
+          <a href="${escapeHtml(apiUrl(`/wiki?role=${encodeURIComponent(r.id)}`))}" target="_blank" rel="noopener" class="badge" style="margin-left:auto; text-decoration:none; font-size:10px; padding:1px 6px; color:var(--gold);">攻略 ↗</a>
         </div>
         <div class="muted" style="font-size:13px;">${escapeHtml(r.ability)}</div>
       </div>
@@ -659,9 +663,12 @@ function render(view) {
 
   // Wax-sealed Role Card
   const roleContent = document.getElementById("p-role-content");
+  const roleWikiWrap = document.getElementById("p-role-wiki-wrap");
+  const roleWikiLink = document.getElementById("p-role-wiki-link");
   const ar = view.me.assigned_role;
   if (!ar) {
     roleContent.innerHTML = `<div class="muted" style="text-align:center; padding:18px 0;">等待说书人发牌...</div>`;
+    if (roleWikiWrap) roleWikiWrap.classList.add("hidden");
   } else {
     roleContent.innerHTML = `
       <div class="player-role-disc team-${ar.team}">
@@ -676,6 +683,10 @@ function render(view) {
       </div>
       <div class="muted" style="text-align:center; font-size:14px; color:var(--text);">${escapeHtml(ar.ability)}</div>
     `;
+    if (roleWikiWrap && roleWikiLink) {
+      roleWikiLink.href = apiUrl(`/wiki?role=${encodeURIComponent(ar.id)}`);
+      roleWikiWrap.classList.remove("hidden");
+    }
   }
   bindReveal(document.getElementById("p-role-reveal"));
 

@@ -59,6 +59,13 @@ class Settings(BaseSettings):
         return PROJECT_ROOT / "data" / "catalog"
 
     @property
+    def wiki_dir(self) -> Path:
+        local = self.data_dir / "wiki"
+        if local.exists():
+            return local
+        return PROJECT_ROOT / "data" / "wiki"
+
+    @property
     def runtime_dir(self) -> Path:
         return self.data_dir / "runtime"
 

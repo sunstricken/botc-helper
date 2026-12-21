@@ -7,6 +7,7 @@ from botc_helper.main import create_app
 
 PAGES = [
     "/",
+    "/wiki",
     "/r/TEST01/st",
     "/r/TEST01/play",
     "/r/TEST01/board",
@@ -18,6 +19,7 @@ ASSETS = [
     "/static/js/icons.js",
     "/static/js/circle.js",
     "/static/js/portal.js",
+    "/static/js/wiki.js",
     "/static/js/st.js",
     "/static/js/play.js",
     "/static/js/board.js",
