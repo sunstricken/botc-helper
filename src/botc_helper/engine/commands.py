@@ -94,6 +94,7 @@ async def dispatch(
 
     NO_UNDO_ACTIONS = {
         "undo",
+        "redo",
         "rename",
         "update_settings",
         "push_choose",
@@ -520,6 +521,9 @@ async def dispatch(
             if not rt.undo_stack:
                 raise CommandError("没有可撤销的历史操作")
             online_map = {s.seat_num: s.online for s in room.seats}
+            rt.redo_stack.append(room.model_dump_json())
+            if len(rt.redo_stack) > 10:
+                rt.redo_stack.pop(0)
             prev_room = Room.model_validate_json(rt.undo_stack.pop())
             for s in prev_room.seats:
                 if s.seat_num in online_map:
@@ -533,6 +537,50 @@ async def dispatch(
             await asyncio.to_thread(manager.storage.save_room, room)
             await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
             return {"version": room.version, "phase": room.phase, "undone": True}
+
+        elif action == "redo":
+            if not rt.redo_stack:
+                raise CommandError("没有可重做的操作")
+            online_map = {s.seat_num: s.online for s in room.seats}
+            rt.undo_stack.append(room.model_dump_json())
+            if len(rt.undo_stack) > 10:
+                rt.undo_stack.pop(0)
+            next_room = Room.model_validate_json(rt.redo_stack.pop())
+            for s in next_room.seats:
+                if s.seat_num in online_map:
+                    s.online = online_map[s.seat_num]
+            next_room.version = room.version + 1
+            next_room.last_active = time.time()
+            rt.room = next_room
+            room = next_room
+            script = manager.get_script(room.settings.script_id)
+            undo_snapshot = None
+            await asyncio.to_thread(manager.storage.save_room, room)
+            await hub.broadcast_room(rt, script, catalog_roles=manager.catalog_roles)
+            return {"version": room.version, "phase": room.phase, "redone": True}
+
+        elif action == "change_script":
+            if room.phase != "lobby":
+                raise CommandError("仅准备大厅可切换剧本")
+            new_script_id = str(data.get("script_id") or "").strip()
+            if not new_script_id:
+                raise CommandError("请指定目标剧本 ID")
+            try:
+                new_script = manager.get_script(new_script_id)
+            except KeyError as exc:
+                raise CommandError(f"未找到剧本: {new_script_id}") from exc
+            room.settings.script_id = new_script_id
+            script = new_script
+            for s in room.seats:
+                if not s.is_traveller:
+                    s.role_id = None
+                    s.apparent_role_id = None
+                    s.original_role_id = None
+                    s.reminders = []
+            room.bluffs = []
+            room.red_herring_seat = None
+            room.setup_warnings = setup_engine.validate_setup(room, script)
+            _add_log(rt, f"切换剧本为：{script.name}", visibility="public")
 
         elif action == "reroll_suggestion":
             if room.phase != "night":
@@ -1086,6 +1134,7 @@ async def dispatch(
             room.win_suggestion = None
             room.logs = []
             rt.undo_stack.clear()
+            rt.redo_stack.clear()
             undo_snapshot = None
             _add_log(rt, "说书人重置了本房间，准备开始新一局", visibility="public")
 
@@ -1110,6 +1159,7 @@ async def dispatch(
             rt.undo_stack.append(undo_snapshot)
             if len(rt.undo_stack) > 10:
                 rt.undo_stack.pop(0)
+            rt.redo_stack.clear()
 
         room.version += 1
         room.last_active = time.time()

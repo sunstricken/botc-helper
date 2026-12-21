@@ -414,6 +414,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 rt.room,
                 script,
                 can_undo=len(rt.undo_stack) > 0,
+                can_redo=len(rt.redo_stack) > 0,
                 catalog_roles=manager.catalog_roles,
             )
         if x_player_token is not None:

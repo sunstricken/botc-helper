@@ -28,7 +28,7 @@
       </div>
 
       <!-- 模式 1：加入房间（默认） -->
-      <form id="join-form" class="mode-panel" data-panel="join">
+      <form id="join-form" class="mode-panel" data-panel="join" novalidate>
         <div class="field">
           <label for="join-code" style="text-align:center;">输入 6 位房间码</label>
           <input
@@ -38,8 +38,8 @@
             maxlength="8"
             placeholder="AB3XYZ"
             autocomplete="off"
-            required
           />
+          <div id="join-error" class="form-error hidden" role="alert"></div>
         </div>
         <button type="submit" class="primary lg" style="width:100%; margin-bottom:8px;">
           <span id="ico-join-btn"></span>作为玩家入座
@@ -96,14 +96,15 @@
       </form>
 
       <!-- 模式 3：说书人恢复 -->
-      <form id="recover-form" class="mode-panel hidden" data-panel="recover">
+      <form id="recover-form" class="mode-panel hidden" data-panel="recover" novalidate>
         <div class="field">
           <label for="recover-code">房间码</label>
-          <input id="recover-code" class="room-code-input mono" type="text" maxlength="8" placeholder="AB3XYZ" autocomplete="off" required />
+          <input id="recover-code" class="room-code-input mono" type="text" maxlength="8" placeholder="AB3XYZ" autocomplete="off" />
         </div>
         <div class="field">
           <label for="recover-password">说书人口令（本机已有密钥可留空直入）</label>
           <input id="recover-password" type="password" placeholder="建房时设置的恢复口令" />
+          <div id="recover-error" class="form-error hidden" role="alert"></div>
         </div>
         <button type="submit" class="primary lg" style="width:100%;">
           <span id="ico-recover-btn"></span>恢复说书人控制

@@ -45,6 +45,7 @@ class RoomRuntime:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: list[asyncio.Task[None]] = field(default_factory=list)
     undo_stack: list[str] = field(default_factory=list)
+    redo_stack: list[str] = field(default_factory=list)
 
     def cancel_tasks(self) -> None:
         for task in self.tasks:

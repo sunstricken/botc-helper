@@ -88,6 +88,38 @@ input:focus, textarea:focus, select:focus {
 input[readonly] {
   color: var(--muted);
 }
+input[type="file"] {
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+input[type="file"]::file-selector-button {
+  background: var(--surface-3);
+  color: var(--gold);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  margin-right: 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+input[type="file"]::file-selector-button:hover {
+  background: rgba(212, 175, 55, 0.18);
+}
+.form-error {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.16);
+  border: 1px solid rgba(220, 38, 38, 0.45);
+  color: #fca5a5;
+  font-size: 12px;
+  line-height: 1.4;
+}
 
 button {
   font-family: inherit;
@@ -475,8 +507,18 @@ details.clean-details[open] > summary { color: var(--gold); border-bottom: 1px s
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;
+  scrollbar-width: none;
+}
+.recent-scroll::-webkit-scrollbar {
+  display: none;
+}
+.recent-scroll:hover {
   scrollbar-width: thin;
   scrollbar-color: rgba(212, 175, 55, 0.35) transparent;
+}
+.recent-scroll:hover::-webkit-scrollbar {
+  display: block;
+  height: 4px;
 }
 .recent-scroll::-webkit-scrollbar,
 .stepper::-webkit-scrollbar,

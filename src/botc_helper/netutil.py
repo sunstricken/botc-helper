@@ -55,6 +55,10 @@ def get_candidate_bases(request: Request, settings: Settings) -> list[str]:
         return candidates
 
     req_scheme = request.url.scheme or "http"
+    if settings.trust_proxy_headers:
+        fwd_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+        if fwd_proto in ("http", "https"):
+            req_scheme = fwd_proto
     req_host = request.headers.get("host", "") or request.url.netloc or f"127.0.0.1:{settings.app_port}"
     port = settings.app_port
     if ":" in req_host:

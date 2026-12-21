@@ -114,11 +114,13 @@ let nightBounceTarget = "";
 let nightIncludeGrimoire = null;
 let nomForce = false;
 let stScriptTab = "roles"; // "roles" | "first" | "other"
+let availableScripts = [];
 let rotationDeg = localStorage.getItem("botc.st.rotate") === "180" ? 180 : 0;
 let stTimerHandle = null;
 
 // Inject static header/nav icons
 document.getElementById("btn-undo").innerHTML = uiIcon("undo", 18);
+document.getElementById("btn-redo").innerHTML = uiIcon("redo", 18);
 document.getElementById("btn-rotate-board").innerHTML = uiIcon("rotate", 18);
 document.getElementById("btn-rotate-board").classList.toggle("active", rotationDeg === 180);
 document.getElementById("btn-privacy-mask").innerHTML = uiIcon("eyeOff", 18);
@@ -155,6 +157,9 @@ document.getElementById("st-code-chip").addEventListener("click", () => {
 
 document.getElementById("btn-undo").addEventListener("click", () => {
   act("undo", {});
+});
+document.getElementById("btn-redo").addEventListener("click", () => {
+  act("redo", {});
 });
 
 document.getElementById("btn-rotate-board").addEventListener("click", () => {
@@ -270,7 +275,14 @@ document.getElementById("btn-open-logs").addEventListener("click", () => {
   if (latestView) renderLogsSheet(latestView);
 });
 
-// QR / LAN Base URL selector
+// QR / LAN Base URL selector & scripts cache
+async function loadAvailableScripts() {
+  try {
+    const data = await apiFetch("/api/v1/scripts");
+    availableScripts = data.scripts || [];
+  } catch (_) {}
+}
+
 async function loadCandidates() {
   try {
     const data = await apiFetch("/api/v1/net/candidates");
@@ -1039,12 +1051,30 @@ function renderDock(view) {
       let voteBox = "";
       if (nom && !nom.closed) {
         if (view.settings.vote_mode === "offline") {
+          const order = (nom.vote_order && nom.vote_order.length) ? nom.vote_order : view.seats.map((s) => s.seat_num);
+          const bm = view.butler_master;
+          let butlerTipHtml = "";
+          if (bm) {
+            const masterYes = offlineVoteYes.has(bm.master_seat);
+            const butlerYes = offlineVoteYes.has(bm.butler_seat);
+            const conflict = butlerYes && !masterYes;
+            butlerTipHtml = `<div class="badge ${conflict ? "evil" : "gold"}" style="white-space:normal;">
+              管家 #${bm.butler_seat} 的主人是 #${bm.master_seat}（主人当前：${masterYes ? "已举手" : "未举手"}${conflict ? " · 注意：管家违规举手！" : ""}）
+            </div>`;
+          }
           voteBox = `
             <div class="card-sub stack" style="margin-top:8px;">
-              <div><strong>线下记票：</strong>${nom.nominator}号 提名 ${nom.nominee}号（需 ${nom.threshold} 票）</div>
+              <div class="space-between">
+                <strong>线下记票：${nom.nominator}号 提名 ${nom.nominee}号</strong>
+                <span class="badge gold">需 ${nom.threshold} 票</span>
+              </div>
+              <div class="muted" style="font-size:11px;">按顺时针唱票序（被提名者最后）点击举手玩家：</div>
+              ${butlerTipHtml}
               <div class="choice-grid" style="margin:2px 0;">
-                ${view.seats
-                  .map((s) => {
+                ${order
+                  .map((sn) => {
+                    const s = view.seats.find((x) => x.seat_num === sn);
+                    if (!s) return "";
                     const dis = !s.alive && s.ghost_vote_used;
                     return `<button type="button" class="choice-btn ${offlineVoteYes.has(s.seat_num) ? "selected" : ""}" data-off-vote="${s.seat_num}" ${dis ? "disabled" : ""}>
                       <strong>#${s.seat_num}</strong>
@@ -1705,8 +1735,27 @@ function renderSettingsSheet(view) {
   const goodRoles = roles.filter((r) => r.team === "townsfolk" || r.team === "outsider");
   const canEditSetup = view.phase === "lobby" || view.phase === "setup";
 
+  const canChangeScript = view.phase === "lobby";
+  const scriptOptions = availableScripts.length
+    ? availableScripts
+    : [{ id: view.script.id, name: view.script.name, role_count: roles.length }];
+
   document.getElementById("settings-sheet-body").innerHTML = `
     <div class="stack">
+      <div class="card-sub">
+        <div class="field" style="margin-bottom:0;">
+          <label for="set-script-select">当前剧本${canChangeScript ? "（仅大厅阶段可切换）" : "（开局后不可切换）"}</label>
+          <select id="set-script-select" ${canChangeScript ? "" : "disabled"}>
+            ${scriptOptions
+              .map(
+                (sc) =>
+                  `<option value="${escapeHtml(sc.id)}" ${sc.id === view.settings.script_id ? "selected" : ""}>${escapeHtml(sc.name)}${sc.role_count ? `（${sc.role_count} 角色）` : ""}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+      </div>
+
       <div class="card-sub">
         <div style="font-size:13px; font-weight:700; margin-bottom:8px;">恶魔不在场善良身份（3个）</div>
         <div class="stack" style="gap:6px;">
@@ -1795,6 +1844,18 @@ function renderSettingsSheet(view) {
     </div>
   `;
 
+  const scriptSel = document.getElementById("set-script-select");
+  if (scriptSel) {
+    scriptSel.addEventListener("change", (e) => {
+      if (e.target.value && e.target.value !== view.settings.script_id) {
+        if (window.confirm("切换剧本将清空大厅内已分配的非旅行者角色，确认切换吗？")) {
+          act("change_script", { script_id: e.target.value });
+        } else {
+          e.target.value = view.settings.script_id;
+        }
+      }
+    });
+  }
   const body = document.getElementById("settings-sheet-body");
   body.querySelectorAll("[data-toggle-sp]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1958,6 +2019,7 @@ function render(view) {
 
   document.getElementById("st-code-chip").textContent = view.code;
   document.getElementById("btn-undo").disabled = !view.can_undo;
+  document.getElementById("btn-redo").disabled = !view.can_redo;
   document.getElementById("st-meta").textContent = `${view.script.name} · ${view.seats.length}人 · ${view.settings.vote_mode === "phone" ? "手机投票" : "线下举手"}`;
 
   const phaseEl = document.getElementById("st-phase");
@@ -2021,6 +2083,7 @@ document.getElementById("st-login-form").addEventListener("submit", async (e) =>
 
 syncMobilePane();
 loadCandidates();
+loadAvailableScripts();
 if (getToken()) {
   startSocket();
 } else {

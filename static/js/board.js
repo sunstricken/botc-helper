@@ -96,9 +96,13 @@ function renderCenter(view) {
     const ex = view.active_exile;
     lines.push(`流放投票：#${ex.target_seat}（${(ex.yes_seats || []).length}/${ex.threshold}）`);
   }
-  if (view.active_nomination && view.active_nomination.open) {
+  if (view.active_nomination && !view.active_nomination.closed) {
     const nom = view.active_nomination;
-    lines.push(`投票中：${nom.nominator}→${nom.nominee}（${nom.yes_count}/${nom.threshold}）`);
+    if (nom.open) {
+      lines.push(`投票中：${nom.nominator}→${nom.nominee}（${nom.yes_count}/${nom.threshold}）`);
+    } else {
+      lines.push(`正在提名：${nom.nominator}→${nom.nominee}（线下举手 · 需 ${nom.threshold} 票）`);
+    }
   } else if (view.on_the_block_seat) {
     lines.push(`处决台：${view.on_the_block_seat}号（${view.on_the_block_votes} 票）`);
   }
@@ -190,7 +194,11 @@ function render(view) {
       const rs = revealMap.get(s.seat_num);
       const teamCls = rs ? `team-${rs.team}` : s.is_traveller ? "team-traveller" : "team-public";
       const deadCls = s.alive ? "" : "is-dead";
-      const blockCls = view.on_the_block_seat === s.seat_num ? "is-on-block" : "";
+      const blockCls =
+        view.on_the_block_seat === s.seat_num ||
+        (view.active_nomination && !view.active_nomination.closed && view.active_nomination.nominee === s.seat_num)
+          ? "is-on-block"
+          : "";
       const voteCls = yesSet.has(s.seat_num) ? "is-vote-yes" : "";
       const innerIcon = rs
         ? roleIcon(rs.role_id, rs.team, 24)

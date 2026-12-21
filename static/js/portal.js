@@ -145,25 +145,52 @@ function renderCustomScriptList() {
   });
 }
 
-async function verifyRoomExists(code) {
+function setFormError(elId, msg) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  } else {
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+}
+
+async function verifyRoomExists(code, errElId = "join-error") {
   if (!/^[A-Z0-9]{6}$/.test(code)) {
-    showToast("请输入有效的 6 位房间码");
+    const msg = "请输入有效的 6 位房间码";
+    setFormError(errElId, msg);
+    showToast(msg);
     return false;
   }
   try {
     await apiFetch(`/api/v1/rooms/${encodeURIComponent(code)}/public`);
+    setFormError(errElId, "");
     return true;
   } catch (err) {
-    showToast(err.message || "房间不存在或已归档");
+    const msg = err.message || "房间不存在或已归档";
+    setFormError(errElId, msg);
+    showToast(msg);
     return false;
   }
 }
 
+document.getElementById("join-code").addEventListener("input", () => setFormError("join-error", ""));
+document.getElementById("recover-code").addEventListener("input", () => setFormError("recover-error", ""));
+document.getElementById("recover-password").addEventListener("input", () => setFormError("recover-error", ""));
+
 document.getElementById("join-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const code = document.getElementById("join-code").value.trim().toUpperCase();
-  if (!code) return;
-  if (!(await verifyRoomExists(code))) return;
+  if (!code) {
+    const msg = "请输入 6 位房间码";
+    setFormError("join-error", msg);
+    showToast(msg);
+    document.getElementById("join-code").focus();
+    return;
+  }
+  if (!(await verifyRoomExists(code, "join-error"))) return;
   saveRecentRoom({ code, role: "player" });
   window.location.href = apiUrl(`/r/${encodeURIComponent(code)}/play`);
 });
@@ -171,11 +198,13 @@ document.getElementById("join-form").addEventListener("submit", async (e) => {
 document.getElementById("open-board-btn").addEventListener("click", async () => {
   const code = document.getElementById("join-code").value.trim().toUpperCase();
   if (!code) {
-    showToast("请先输入 6 位房间码");
+    const msg = "请先输入 6 位房间码";
+    setFormError("join-error", msg);
+    showToast(msg);
     document.getElementById("join-code").focus();
     return;
   }
-  if (!(await verifyRoomExists(code))) return;
+  if (!(await verifyRoomExists(code, "join-error"))) return;
   saveRecentRoom({ code, role: "board" });
   window.location.href = apiUrl(`/r/${encodeURIComponent(code)}/board`);
 });
@@ -207,14 +236,29 @@ document.getElementById("recover-form").addEventListener("submit", async (e) => 
   e.preventDefault();
   const code = document.getElementById("recover-code").value.trim().toUpperCase();
   const password = document.getElementById("recover-password").value;
-  if (!code) return;
+  setFormError("recover-error", "");
+  if (!code) {
+    const msg = "请输入 6 位房间码";
+    setFormError("recover-error", msg);
+    showToast(msg);
+    document.getElementById("recover-code").focus();
+    return;
+  }
+  if (!/^[A-Z0-9]{6}$/.test(code)) {
+    const msg = "请输入有效的 6 位房间码";
+    setFormError("recover-error", msg);
+    showToast(msg);
+    return;
+  }
   if (!password) {
     if (localStorage.getItem(`botc.st.${code}`)) {
       saveRecentRoom({ code, role: "st" });
       window.location.href = apiUrl(`/r/${encodeURIComponent(code)}/st`);
       return;
     }
-    showToast("请输入说书人口令");
+    const msg = "请输入说书人口令";
+    setFormError("recover-error", msg);
+    showToast(msg);
     return;
   }
   try {
@@ -226,7 +270,9 @@ document.getElementById("recover-form").addEventListener("submit", async (e) => 
     saveRecentRoom({ code, role: "st" });
     window.location.href = apiUrl(`/r/${encodeURIComponent(code)}/st#token=${encodeURIComponent(res.st_token)}`);
   } catch (err) {
-    showToast(err.message);
+    const msg = err.message || "恢复说书人控制失败";
+    setFormError("recover-error", msg);
+    showToast(msg);
   }
 });
 

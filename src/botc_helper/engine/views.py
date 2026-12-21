@@ -187,6 +187,7 @@ def st_view(
     room: Room,
     script: ScriptDefinition,
     can_undo: bool = False,
+    can_redo: bool = False,
     catalog_roles: dict[str, RoleDef] | None = None,
 ) -> dict[str, Any]:
     """Full storyteller view including grimoire, night queue, specials, and logs."""
@@ -268,6 +269,7 @@ def st_view(
         "timer_ends_at": room.timer_ends_at,
         "timer_label": room.timer_label,
         "can_undo": can_undo,
+        "can_redo": can_redo,
         "day_alerts": list(room.day_alerts),
         "winner": room.winner,
         "win_reason": room.win_reason,

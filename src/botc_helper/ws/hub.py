@@ -68,6 +68,7 @@ class ConnectionHub:
                 room,
                 script,
                 can_undo=len(rt.undo_stack) > 0,
+                can_redo=len(rt.redo_stack) > 0,
                 catalog_roles=catalog_roles,
             )
         elif conn.role == "player" and conn.seat_num is not None:

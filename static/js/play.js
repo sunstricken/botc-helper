@@ -531,6 +531,21 @@ function renderNotes(view) {
     saveNotes(notes);
   }
 
+  const globalEl = document.getElementById("p-notes-global");
+  if (globalEl) {
+    if (document.activeElement !== globalEl) {
+      globalEl.value = notes._global || "";
+    }
+    if (globalEl.dataset.bound !== "1") {
+      globalEl.dataset.bound = "1";
+      globalEl.addEventListener("input", () => {
+        const all = loadNotes();
+        all._global = globalEl.value;
+        saveNotes(all);
+      });
+    }
+  }
+
   const roles = (view.script && view.script.roles) || [];
   const container = document.getElementById("p-notes-list");
   container.innerHTML = view.seats
@@ -539,7 +554,7 @@ function renderNotes(view) {
       return `
         <div class="card-sub stack" style="gap:8px;" data-note-seat="${s.seat_num}" data-note-name="${escapeHtml(s.name)}">
           <div class="space-between">
-            <strong><span style="color:var(--gold);">#${s.seat_num}</span> ${escapeHtml(s.name)}</strong>
+            <strong style="display:flex; align-items:center; gap:6px;"><span style="color:var(--gold);">#${s.seat_num}</span> ${escapeHtml(s.name)} <span class="badge ${s.alive ? "ok" : "dead"}" style="font-size:10px; padding:1px 6px;">${s.alive ? "存活" : "已死"}</span></strong>
             <div class="segmented" style="padding:2px;">
               <button type="button" class="seg-btn note-side-btn ${n.side === "unknown" ? "active" : ""}" data-side="unknown" style="padding:4px 8px; font-size:11px;">未知</button>
               <button type="button" class="seg-btn note-side-btn ${n.side === "good" ? "active" : ""}" data-side="good" style="padding:4px 8px; font-size:11px;">善</button>
