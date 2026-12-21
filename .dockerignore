@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+data/runtime
+.env
+tests
+docs
+.idea
+.vscode
+*.log
+.DS_Store
+Thumbs.db

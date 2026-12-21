@@ -1,0 +1,155 @@
+name: Deploy to Aliyun
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      rollback_tag:
+        description: "可选：填写已有镜像标签（如 sha-abc1234）以直接回滚；留空则构建并部署最新代码"
+        required: false
+        type: string
+
+jobs:
+  prepare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      should_build: ${{ steps.meta.outputs.should_build }}
+    steps:
+      - name: Determine target image tag
+        id: meta
+        env:
+          ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if [ -n "$ROLLBACK_TAG" ]; then
+            echo "image_tag=$ROLLBACK_TAG" >> "$GITHUB_OUTPUT"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            SHORT_SHA="$(echo "$EVENT_SHA" | cut -c1-7)"
+            echo "image_tag=sha-$SHORT_SHA" >> "$GITHUB_OUTPUT"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-push:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Aliyun ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            UV_INDEX_URL=https://pypi.org/simple
+          tags: |
+            ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/botc-helper:${{ needs.prepare.outputs.image_tag }}
+            ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/botc-helper:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: [prepare, build-and-push]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped')
+    runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/srv/botc-helper' }}
+      ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+      ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
+      ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+      ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+      TARGET_IMAGE: ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/botc-helper:${{ needs.prepare.outputs.image_tag }}
+    steps:
+      - name: Checkout compose.prod.yaml
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Upload compose.prod.yaml
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/runtime'"
+          scp -i ~/.ssh/id_deploy -P "$DEPLOY_PORT" compose.prod.yaml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/compose.prod.yaml"
+
+      - name: Pull, restart, healthcheck and auto-rollback
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' ACR_REGISTRY='$ACR_REGISTRY' ACR_USERNAME='$ACR_USERNAME' ACR_PASSWORD='$ACR_PASSWORD' TARGET_IMAGE='$TARGET_IMAGE' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+
+          if [ ! -f .env ]; then
+            echo "ERROR: $DEPLOY_PATH/.env 不存在，请先在服务器上创建环境变量文件" >&2
+            exit 1
+          fi
+
+          PREV_IMAGE="$(docker inspect -f '{{.Config.Image}}' botc-helper 2>/dev/null || true)"
+          echo "Previous image: ${PREV_IMAGE:-<none>}"
+          echo "Target image:   $TARGET_IMAGE"
+
+          echo "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" -u "$ACR_USERNAME" --password-stdin
+          docker pull "$TARGET_IMAGE"
+
+          BOTC_IMAGE="$TARGET_IMAGE" docker compose -f compose.prod.yaml up -d --remove-orphans
+
+          HEALTH_OK=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/healthz >/tmp/botc_healthz.json 2>/dev/null; then
+              HEALTH_OK=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            echo "Healthcheck FAILED for $TARGET_IMAGE" >&2
+            docker logs --tail 50 botc-helper || true
+            if [ -n "$PREV_IMAGE" ] && [ "$PREV_IMAGE" != "$TARGET_IMAGE" ]; then
+              echo "Rolling back to $PREV_IMAGE ..." >&2
+              BOTC_IMAGE="$PREV_IMAGE" docker compose -f compose.prod.yaml up -d --remove-orphans
+            fi
+            exit 1
+          fi
+
+          echo "Healthcheck PASSED:"
+          cat /tmp/botc_healthz.json
+          echo ""
+          docker image prune -f >/dev/null 2>&1 || true
+          REMOTE

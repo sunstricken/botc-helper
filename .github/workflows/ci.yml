@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --dev --frozen --default-index https://pypi.org/simple
+
+      - name: Run pytest
+        run: uv run pytest -q
+
+  docker-verify:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --build-arg UV_INDEX_URL=https://pypi.org/simple \
+            -t botc-helper:ci .
+
+      - name: Smoke test container (/healthz & /api/v1/wiki)
+        run: |
+          docker run -d --name botc-ci -p 127.0.0.1:8000:8000 botc-helper:ci
+          trap "docker rm -f botc-ci >/dev/null 2>&1 || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/healthz >/tmp/healthz.json; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/healthz.json
+          python3 - <<'PY'
+          import json, urllib.request
+          hz = json.loads(urllib.request.urlopen("http://127.0.0.1:8000/healthz").read())
+          assert hz["status"] == "ok", hz
+          wiki = json.loads(urllib.request.urlopen("http://127.0.0.1:8000/api/v1/wiki").read())
+          assert len(wiki["guides"].get("scripts", [])) == 3, "missing wiki scripts"
+          guided = [r for r in wiki["roles"] if r.get("guide")]
+          assert len(guided) >= 72, f"expected >=72 guided roles, got {len(guided)}"
+          print(f"Docker smoke test passed: {len(guided)} guided roles")
+          PY

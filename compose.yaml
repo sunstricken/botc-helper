@@ -1,10 +1,12 @@
 services:
   botc-helper:
+    image: ${BOTC_IMAGE:-botc-helper:latest}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: botc-helper
     restart: unless-stopped
+    stop_grace_period: 15s
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
@@ -12,3 +14,8 @@ services:
     volumes:
       - /srv/botc-helper/runtime:/app/data/runtime
     mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

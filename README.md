@@ -53,16 +53,26 @@ APP_PORT=8000
 APP_ROOT_PATH=
 PUBLIC_BASE_URL=https://botc.example.com
 STORAGE_BACKEND=json
+MAX_ROOMS=100
 ROOM_TTL_HOURS=12
-MAX_ROOMS=200
+LOBBY_TTL_MINUTES=30
+ENDED_TTL_MINUTES=30
+HARD_IDLE_TTL_HOURS=12
+MEMORY_EVICT_MINUTES=15
+ARCHIVE_RETENTION_DAYS=7
+SWEEP_INTERVAL_SECONDS=120
 HEARTBEAT_SECONDS=25
+WS_PONG_TIMEOUT_SECONDS=75
+MAX_WS_PER_ROOM=60
+MAX_WS_TOTAL=1000
+MAX_CUSTOM_SCRIPTS=50
 TRUST_PROXY_HEADERS=true
 RATE_LIMIT_ENABLED=true
 ```
 
 - 挂载在反向代理子路径时（例如 `https://example.com/botc`）：设置 `PUBLIC_BASE_URL=https://example.com` 和 `APP_ROOT_PATH=/botc`，并配置反向代理剥离 `/botc` 前缀（见 `deploy/nginx.conf` 与 `deploy/Caddyfile`）。Nginx 反代子路径需配置 `absolute_redirect off;` 与 `location = /botc { return 301 /botc/; }`，防止无尾斜杠访问时 HTTPS 降级为 HTTP 导致防息屏（`wakeLock`）失效。
 
-### Docker 部署
+### Docker 与 GitHub Actions 自动部署
 
 ```bash
 docker build -t botc-helper .
@@ -73,10 +83,12 @@ docker run -d --name botc-helper \
   botc-helper
 ```
 
+线上 GitHub Actions + 阿里云 ACR 自动构建发布与回滚步骤详见 [docs/DEPLOY_CICD.md](docs/DEPLOY_CICD.md)。
+
 ### 架构与使用限制说明
 
 - **必须单进程（`--workers 1`）运行**：当前房间实时状态与 WebSocket 连接池驻留于单进程内存中，并通过按房间独立 JSON 原子写盘持久化；不可直接开启多 worker。后续如需横向扩展至多实例，可在 `ConnectionHub` 与 `RoomManager` 之间接入 Redis Pub/Sub 并配合按 `room_code` 粘性路由。
-- **房间 TTL 自动归档**：后台任务每 5 分钟检查一次，无活跃连接且闲置超过 `ROOM_TTL_HOURS` 的房间将归档至 `data/runtime/archive/` 并从内存移除；**已归档的房间不支持在线恢复**。
+- **分级 TTL 自动回收与主动解散**：后台任务默认每 2 分钟检查一次：空大厅与已结束对局闲置超过 `30 分钟`（`LOBBY_TTL_MINUTES` / `ENDED_TTL_MINUTES`）、进行中对局无连接闲置超过 `12 小时`（`ROOM_TTL_HOURS`）或即使挂机无业务操作超过 `12 小时`（`HARD_IDLE_TTL_HOURS`）将自动断开并归档（`ARCHIVE_RETENTION_DAYS` 控制保留天数，设为 `0` 直接删除）。无连接热房间超过 `15 分钟` 会驱逐内存并保留磁盘快照以节省 RAM。说书人也可在设置抽屉或终局界面主动解散房间，立即断开全端连接并删除房间数据（独立复盘留存规划纳入后续迭代）。
 - **支持旅行者（Traveller）与流放投票**：标准玩家配比按官方 5–15 人计算，可额外加入旅行者扩展至最多 20 人（旅行者不计入邪恶 2 人存活胜负条件，流放不消耗幽灵票或今日处决名额）。
 - **版权声明**：《血染钟楼（Blood on the Clocktower）》角色名称与能力文本版权归 The Pandemonium Institute 所有，本项目仅用于线下私人聚会辅助。
 
