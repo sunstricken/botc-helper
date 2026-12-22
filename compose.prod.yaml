@@ -1,6 +1,7 @@
+# 可选：手动使用 Docker Compose 拉取 GHCR 镜像运行（自动部署默认由 scripts/deploy/deploy.sh 直接管理容器）
 services:
   botc-helper:
-    image: ${BOTC_IMAGE}
+    image: ${BOTC_IMAGE:-ghcr.io/owner/botc-helper:latest}
     container_name: botc-helper
     restart: unless-stopped
     stop_grace_period: 15s

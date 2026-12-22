@@ -1,4 +1,4 @@
-name: Deploy to Aliyun
+name: Deploy
 
 on:
   workflow_run:
@@ -7,149 +7,176 @@ on:
     branches: ["main"]
   workflow_dispatch:
     inputs:
-      rollback_tag:
-        description: "可选：填写已有镜像标签（如 sha-abc1234）以直接回滚；留空则构建并部署最新代码"
-        required: false
-        type: string
+      operation:
+        description: Deploy the tested main revision, or restore the previous server container
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+
+permissions:
+  contents: read
+
+# Do not cancel a job while it is replacing the live container.
+concurrency:
+  group: botc-production
+  cancel-in-progress: false
 
 jobs:
-  prepare:
+  revision:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      image_tag: ${{ steps.meta.outputs.image_tag }}
-      should_build: ${{ steps.meta.outputs.should_build }}
+      sha: ${{ steps.revision.outputs.sha }}
+      image: ${{ steps.revision.outputs.image }}
     steps:
-      - name: Determine target image tag
-        id: meta
-        env:
-          ROLLBACK_TAG: ${{ inputs.rollback_tag }}
-          EVENT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-        run: |
-          if [ -n "$ROLLBACK_TAG" ]; then
-            echo "image_tag=$ROLLBACK_TAG" >> "$GITHUB_OUTPUT"
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-          else
-            SHORT_SHA="$(echo "$EVENT_SHA" | cut -c1-7)"
-            echo "image_tag=sha-$SHORT_SHA" >> "$GITHUB_OUTPUT"
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Select an exact revision with successful CI
+        id: revision
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const branch = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
+            const sha = context.eventName === 'workflow_run' ? context.payload.workflow_run.head_sha : context.sha;
+            if (branch.data.commit.sha !== sha) {
+              throw new Error('This run no longer describes main; use the latest CI run.');
+            }
+            if (context.payload.inputs?.operation !== 'rollback') {
+              const runs = await github.rest.actions.listWorkflowRuns({
+                owner,
+                repo,
+                workflow_id: 'ci.yml',
+                head_sha: sha,
+                event: 'push',
+                status: 'completed',
+                per_page: 100,
+              });
+              const passed = runs.data.workflow_runs.some(
+                run => run.conclusion === 'success' && run.head_repository.full_name === `${owner}/${repo}`
+              );
+              if (!passed) {
+                throw new Error('The exact main commit must pass ci.yml before publishing or deploying.');
+              }
+            }
+            core.setOutput('sha', sha);
+            core.setOutput('image', `ghcr.io/${owner}/${repo}`.toLowerCase());
 
-  build-and-push:
-    needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+  image:
+    needs: revision
+    if: github.event.inputs.operation != 'rollback'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.revision.outputs.sha }}
+          persist-credentials: false
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Log in to Aliyun ACR
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
-          registry: ${{ secrets.ACR_REGISTRY }}
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Build and push GHCR image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/amd64
           push: true
+          tags: |
+            ${{ needs.revision.outputs.image }}:sha-${{ needs.revision.outputs.sha }}
+            ${{ needs.revision.outputs.image }}:latest
           build-args: |
             UV_INDEX_URL=https://pypi.org/simple
-          tags: |
-            ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/botc-helper:${{ needs.prepare.outputs.image_tag }}
-            ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/botc-helper:latest
+            RELEASE_SHA=${{ needs.revision.outputs.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
-    needs: [prepare, build-and-push]
+  production:
+    needs: [revision, image]
     if: >-
-      always() &&
-      needs.prepare.result == 'success' &&
-      (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped')
+      always() && needs.revision.result == 'success' && vars.DEPLOY_ENABLED == 'true' &&
+      (needs.image.result == 'success' || github.event.inputs.operation == 'rollback')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      packages: read
     env:
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/srv/botc-helper' }}
-      ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
-      ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
-      ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
-      ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-      TARGET_IMAGE: ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/botc-helper:${{ needs.prepare.outputs.image_tag }}
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/srv/botc-helper' }}
+      CONTAINER_NAME: ${{ vars.DEPLOY_CONTAINER || 'botc-helper' }}
+      PUBLIC_PORT: ${{ vars.DEPLOY_PUBLIC_PORT || '8000' }}
+      BIND_ADDRESS: ${{ vars.DEPLOY_BIND_ADDRESS || '127.0.0.1' }}
+      RELEASE_SHA: ${{ needs.revision.outputs.sha }}
+      IMAGE: ${{ needs.revision.outputs.image }}@${{ needs.image.outputs.digest }}
+      OPERATION: ${{ github.event.inputs.operation || 'deploy' }}
     steps:
-      - name: Checkout compose.prod.yaml
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ needs.revision.outputs.sha }}
+          persist-credentials: false
 
-      - name: Configure SSH
+      - name: Configure SSH with a pinned host key
         env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" >> ~/.ssh/known_hosts
-
-      - name: Upload compose.prod.yaml
-        run: |
-          ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/runtime'"
-          scp -i ~/.ssh/id_deploy -P "$DEPLOY_PORT" compose.prod.yaml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/compose.prod.yaml"
-
-      - name: Pull, restart, healthcheck and auto-rollback
-        run: |
-          ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "DEPLOY_PATH='$DEPLOY_PATH' ACR_REGISTRY='$ACR_REGISTRY' ACR_USERNAME='$ACR_USERNAME' ACR_PASSWORD='$ACR_PASSWORD' TARGET_IMAGE='$TARGET_IMAGE' bash -s" <<'REMOTE'
           set -euo pipefail
-          cd "$DEPLOY_PATH"
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ && "$DEPLOY_PORT" -gt 0 && "$DEPLOY_PORT" -le 65535 ]]
+          [[ "$DEPLOY_PATH" =~ ^/[a-zA-Z0-9/_-]+$ && "$DEPLOY_PATH" != / ]]
+          [[ "$CONTAINER_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,60}$ ]]
+          [[ "$PUBLIC_PORT" =~ ^[0-9]{1,5}$ && "$PUBLIC_PORT" -gt 0 && "$PUBLIC_PORT" -le 65535 ]]
+          [[ "$BIND_ADDRESS" == 0.0.0.0 || "$BIND_ADDRESS" == 127.0.0.1 ]]
+          [[ "$OPERATION" == deploy || "$OPERATION" == rollback ]]
+          [[ -n "$SSH_KEY" && -n "$KNOWN_HOSTS" ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
 
-          if [ ! -f .env ]; then
-            echo "ERROR: $DEPLOY_PATH/.env 不存在，请先在服务器上创建环境变量文件" >&2
-            exit 1
-          fi
+      - name: Deploy or roll back via immutable GHCR digest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          stage="$DEPLOY_PATH/deploy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh_opts=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          [[ "$GHCR_USER" =~ ^[a-zA-Z0-9-]+$ ]]
+          cleanup_remote() {
+            ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" \
+              "rm -rf -- '$stage'" >/dev/null 2>&1 || true
+          }
+          trap cleanup_remote EXIT
+          ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" "mkdir -p -- '$stage'"
+          scp "${ssh_opts[@]}" -P "$DEPLOY_PORT" scripts/deploy/deploy.sh "$target:$stage/"
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" \
+            "umask 077; mkdir -p -- '$stage/docker-auth'; docker --config '$stage/docker-auth' login ghcr.io --username '$GHCR_USER' --password-stdin"
+          ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" \
+            "DOCKER_CONFIG='$stage/docker-auth' BOTC_DEPLOY_ROOT='$DEPLOY_PATH' BOTC_CONTAINER_NAME='$CONTAINER_NAME' BOTC_PUBLIC_PORT='$PUBLIC_PORT' BOTC_BIND_ADDRESS='$BIND_ADDRESS' bash '$stage/deploy.sh' '$OPERATION' '$IMAGE' '$RELEASE_SHA'"
 
-          PREV_IMAGE="$(docker inspect -f '{{.Config.Image}}' botc-helper 2>/dev/null || true)"
-          echo "Previous image: ${PREV_IMAGE:-<none>}"
-          echo "Target image:   $TARGET_IMAGE"
-
-          echo "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" -u "$ACR_USERNAME" --password-stdin
-          docker pull "$TARGET_IMAGE"
-
-          BOTC_IMAGE="$TARGET_IMAGE" docker compose -f compose.prod.yaml up -d --remove-orphans
-
-          HEALTH_OK=0
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/healthz >/tmp/botc_healthz.json 2>/dev/null; then
-              HEALTH_OK=1
-              break
-            fi
-            sleep 1
-          done
-
-          if [ "$HEALTH_OK" -ne 1 ]; then
-            echo "Healthcheck FAILED for $TARGET_IMAGE" >&2
-            docker logs --tail 50 botc-helper || true
-            if [ -n "$PREV_IMAGE" ] && [ "$PREV_IMAGE" != "$TARGET_IMAGE" ]; then
-              echo "Rolling back to $PREV_IMAGE ..." >&2
-              BOTC_IMAGE="$PREV_IMAGE" docker compose -f compose.prod.yaml up -d --remove-orphans
-            fi
-            exit 1
-          fi
-
-          echo "Healthcheck PASSED:"
-          cat /tmp/botc_healthz.json
-          echo ""
-          docker image prune -f >/dev/null 2>&1 || true
-          REMOTE
+      - name: Remove runner SSH credentials
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts

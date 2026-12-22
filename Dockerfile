@@ -5,13 +5,17 @@ FROM ${UV_IMAGE} AS uv_bin
 FROM ${PYTHON_IMAGE}
 
 ARG UV_INDEX_URL=
+ARG RELEASE_SHA=dev
+
+LABEL org.opencontainers.image.revision="${RELEASE_SHA}"
 
 COPY --from=uv_bin /uv /usr/local/bin/uv
 
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    BOTC_RELEASE_SHA=${RELEASE_SHA}
 
 COPY pyproject.toml uv.lock README.md ./
 RUN if [ -n "$UV_INDEX_URL" ]; then \

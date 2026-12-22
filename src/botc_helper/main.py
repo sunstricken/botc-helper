@@ -297,6 +297,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict[str, Any]:
         return {
             "status": "ok",
+            "release": cfg.botc_release_sha,
             "rooms": manager.active_room_count(),
             "in_memory_rooms": manager.in_memory_room_count(),
             "max_rooms": cfg.max_rooms,

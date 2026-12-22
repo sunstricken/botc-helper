@@ -83,7 +83,7 @@ docker run -d --name botc-helper \
   botc-helper
 ```
 
-线上 GitHub Actions + 阿里云 ACR 自动构建发布与回滚步骤详见 [docs/DEPLOY_CICD.md](docs/DEPLOY_CICD.md)。
+线上 GitHub Actions + GHCR 不可变镜像自动构建发布、候选探活与一键回滚步骤详见 [docs/DEPLOY_CICD.md](docs/DEPLOY_CICD.md)。
 
 ### 架构与使用限制说明
 

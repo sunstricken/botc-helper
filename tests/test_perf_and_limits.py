@@ -57,6 +57,7 @@ def test_max_rooms_reclaims_expired_before_rejecting(tmp_path: Path):
 def test_versioned_static_cache_and_healthz_metrics(client: TestClient):
     hz = client.get("/healthz").json()
     assert hz["status"] == "ok"
+    assert "release" in hz
     assert "in_memory_rooms" in hz
     assert "max_rooms" in hz
     assert "ws_connections" in hz

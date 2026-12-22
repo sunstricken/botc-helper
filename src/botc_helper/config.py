@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     app_port: int = 8000
     app_root_path: str = ""
     public_base_url: str = ""
+    botc_release_sha: str = "dev"
     storage_backend: str = "json"
     data_dir: Path = PROJECT_ROOT / "data"
     static_dir: Path = PROJECT_ROOT / "static"
