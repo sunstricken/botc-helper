@@ -79,6 +79,7 @@ chmod 600 /srv/botc-helper/.env
 | `DEPLOY_CONTAINER` | 正式容器名（可选） | `botc-helper` |
 | `DEPLOY_PUBLIC_PORT` | 宿主机监听端口（可选） | `8000` |
 | `DEPLOY_BIND_ADDRESS` | `127.0.0.1`（反代推荐）或 `0.0.0.0` | `127.0.0.1` |
+| `DEPLOY_GHCR_MIRROR` | 可选：国内服务器 GHCR 镜像加速域名（仍校验原始 `@sha256` 摘要，失败自动回退直连）；留空则直连 `ghcr.io` | `ghcr.nju.edu.cn` |
 
 3. 在 **Environments → production → Secrets** 中配置：
 

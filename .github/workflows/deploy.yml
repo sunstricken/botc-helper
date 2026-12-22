@@ -126,6 +126,7 @@ jobs:
       CONTAINER_NAME: ${{ vars.DEPLOY_CONTAINER || 'botc-helper' }}
       PUBLIC_PORT: ${{ vars.DEPLOY_PUBLIC_PORT || '8000' }}
       BIND_ADDRESS: ${{ vars.DEPLOY_BIND_ADDRESS || '127.0.0.1' }}
+      DEPLOY_GHCR_MIRROR: ${{ vars.DEPLOY_GHCR_MIRROR || '' }}
       RELEASE_SHA: ${{ needs.revision.outputs.sha }}
       IMAGE: ${{ needs.revision.outputs.image }}@${{ needs.image.outputs.digest }}
       OPERATION: ${{ github.event.inputs.operation || 'deploy' }}
@@ -148,6 +149,7 @@ jobs:
           [[ "$CONTAINER_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,60}$ ]]
           [[ "$PUBLIC_PORT" =~ ^[0-9]{1,5}$ && "$PUBLIC_PORT" -gt 0 && "$PUBLIC_PORT" -le 65535 ]]
           [[ "$BIND_ADDRESS" == 0.0.0.0 || "$BIND_ADDRESS" == 127.0.0.1 ]]
+          [[ -z "$DEPLOY_GHCR_MIRROR" || "$DEPLOY_GHCR_MIRROR" =~ ^[a-zA-Z0-9.-]+$ ]]
           [[ "$OPERATION" == deploy || "$OPERATION" == rollback ]]
           [[ -n "$SSH_KEY" && -n "$KNOWN_HOSTS" ]]
           install -d -m 700 ~/.ssh
@@ -175,7 +177,7 @@ jobs:
           printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" \
             "umask 077; mkdir -p -- '$stage/docker-auth'; docker --config '$stage/docker-auth' login ghcr.io --username '$GHCR_USER' --password-stdin"
           ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" \
-            "DOCKER_CONFIG='$stage/docker-auth' BOTC_DEPLOY_ROOT='$DEPLOY_PATH' BOTC_CONTAINER_NAME='$CONTAINER_NAME' BOTC_PUBLIC_PORT='$PUBLIC_PORT' BOTC_BIND_ADDRESS='$BIND_ADDRESS' bash '$stage/deploy.sh' '$OPERATION' '$IMAGE' '$RELEASE_SHA'"
+            "DOCKER_CONFIG='$stage/docker-auth' BOTC_DEPLOY_ROOT='$DEPLOY_PATH' BOTC_CONTAINER_NAME='$CONTAINER_NAME' BOTC_PUBLIC_PORT='$PUBLIC_PORT' BOTC_BIND_ADDRESS='$BIND_ADDRESS' BOTC_GHCR_MIRROR='$DEPLOY_GHCR_MIRROR' bash '$stage/deploy.sh' '$OPERATION' '$IMAGE' '$RELEASE_SHA'"
 
       - name: Remove runner SSH credentials
         if: always()

@@ -7,6 +7,7 @@ root="${BOTC_DEPLOY_ROOT:-/srv/botc-helper}"
 name="${BOTC_CONTAINER_NAME:-botc-helper}"
 port="${BOTC_PUBLIC_PORT:-8000}"
 bind_address="${BOTC_BIND_ADDRESS:-127.0.0.1}"
+mirror="${BOTC_GHCR_MIRROR:-}"
 previous="${name}-previous"
 candidate="${name}-candidate"
 env_file="$root/.env"
@@ -17,6 +18,7 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,60}$ ]] || die 'Invalid container name'
 [[ "$port" =~ ^[0-9]{1,5}$ && "$port" -ge 1 && "$port" -le 65535 ]] || die 'Invalid public port'
 [[ "$bind_address" == 0.0.0.0 || "$bind_address" == 127.0.0.1 ]] || die 'Bind address must be 0.0.0.0 or 127.0.0.1'
+[[ -z "$mirror" || "$mirror" =~ ^[a-zA-Z0-9.-]+$ ]] || die 'Invalid GHCR mirror host'
 [[ -f "$env_file" ]] || die "Prepare $env_file first; see docs/DEPLOY_CICD.md"
 mkdir -p "$runtime_dir"
 command -v docker >/dev/null || die 'Docker is required'
@@ -63,12 +65,13 @@ if [[ "$operation" == rollback ]]; then
   if [[ -z "$sha" ]]; then
     sha="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)"
   fi
+  [[ "$image" =~ ^[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || die 'An immutable image digest is required for rollback'
 elif [[ "$operation" == deploy ]]; then
   image="${2:-}" sha="${3:-}"
+  [[ "$image" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || die 'An immutable GHCR image digest is required'
 else
   die 'Usage: deploy.sh deploy ghcr.io/OWNER/REPO@sha256:DIGEST COMMIT_SHA | rollback'
 fi
-[[ "$image" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || die 'An immutable GHCR image digest is required'
 [[ "$sha" =~ ^[a-f0-9]{40}$ ]] || die 'A full commit SHA is required'
 
 old_moved=0
@@ -107,8 +110,20 @@ if exists "$previous"; then
 fi
 
 # Retained digest images also support offline manual rollback after the Actions token expires.
-docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
-actual_rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)"
+run_image="$image"
+if [[ "$operation" == deploy && -n "$mirror" ]]; then
+  mirror_image="${mirror}/${image#ghcr.io/}"
+  printf 'Trying GHCR mirror %s ...\n' "$mirror_image"
+  if docker image inspect "$mirror_image" >/dev/null 2>&1 || docker pull "$mirror_image"; then
+    run_image="$mirror_image"
+  else
+    printf 'Mirror pull failed; falling back to direct %s ...\n' "$image" >&2
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+  fi
+else
+  docker image inspect "$run_image" >/dev/null 2>&1 || docker pull "$run_image"
+fi
+actual_rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$run_image" 2>/dev/null || true)"
 [[ "$actual_rev" == "$sha" ]] || die "Image revision ($actual_rev) does not match requested commit ($sha)"
 
 common=(
@@ -124,7 +139,7 @@ common=(
 candidate_created=1
 docker run -d --name "$candidate" "${common[@]}" \
   --tmpfs /app/data/runtime:rw \
-  "$image" >/dev/null
+  "$run_image" >/dev/null
 if ! wait_ready "$candidate" "$sha"; then
   docker logs --tail 50 "$candidate" >&2 || true
   die 'Candidate did not become ready; live container unchanged'
@@ -147,13 +162,13 @@ new_created=1
 docker run -d --name "$name" --restart unless-stopped "${common[@]}" \
   --mount "type=bind,src=$runtime_dir,dst=/app/data/runtime" \
   -p "$bind_address:$port:8000" \
-  "$image" >/dev/null
+  "$run_image" >/dev/null
 wait_ready "$name" "$sha" || die 'New live container did not become ready'
 probe_container "$name" "$sha" || die 'New live container failed its smoke check'
 
 old_moved=0
 old_stopped=0
 new_created=0
-printf 'Deployed %s (%s)\n' "$sha" "$image"
+printf 'Deployed %s (%s)\n' "$sha" "$run_image"
 printf 'Rollback command: BOTC_DEPLOY_ROOT=%q BOTC_CONTAINER_NAME=%q BOTC_PUBLIC_PORT=%q BOTC_BIND_ADDRESS=%q bash %q rollback\n' \
   "$root" "$name" "$port" "$bind_address" "$0"
